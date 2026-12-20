@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>B站视频解析助手</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        width: 280px;
+        margin: 0;
+        padding: 14px 16px 16px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        color: #18191c;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      p.tip {
+        margin: 0 0 12px;
+        color: #9499a0;
+        line-height: 1.5;
+      }
+      label {
+        display: block;
+        margin: 10px 0 4px;
+        font-weight: 600;
+      }
+      select {
+        width: 100%;
+        padding: 6px 8px;
+        border: 1px solid #e3e5e7;
+        border-radius: 6px;
+        background: #fff;
+        font-size: 13px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .row input {
+        margin: 0;
+      }
+      .saved {
+        margin-top: 10px;
+        color: #00aeec;
+        min-height: 18px;
+      }
+      kbd {
+        padding: 1px 5px;
+        border: 1px solid #e3e5e7;
+        border-radius: 4px;
+        background: #f6f7f8;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>B站视频解析助手</h1>
+    <p class="tip">视频下方出现「解析」按钮：<kbd>单击</kbd> 直接复制，<kbd>右键</kbd> 或 <kbd>双击</kbd> 打开详细菜单。</p>
+
+    <label for="singleClickMode">单击复制的链接类型</label>
+    <select id="singleClickMode">
+      <option value="mp4">完整视频直链（MP4，含声音）</option>
+      <option value="video">视频流（最高清晰度，无声）</option>
+      <option value="audio">纯音频流</option>
+      <option value="page">视频页面链接</option>
+      <option value="cover">封面图片链接</option>
+    </select>
+
+    <label for="preferCodec">视频流编码偏好</label>
+    <select id="preferCodec">
+      <option value="auto">自动（码率优先）</option>
+      <option value="avc">H.264（兼容性最好）</option>
+      <option value="hev">HEVC（体积更小）</option>
+      <option value="av01">AV1</option>
+    </select>
+
+    <div class="row">
+      <input type="checkbox" id="showToast" />
+      <span>复制后显示提示</span>
+    </div>
+
+    <div class="saved" id="saved"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>
