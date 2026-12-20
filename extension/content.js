@@ -399,6 +399,35 @@
     return row;
   }
 
+  // 行内小按钮：用于同一清晰度下的多种编码、多种音频码率，避免铺成长列表
+  function chip(label, title, onClick) {
+    const c = el('span', { class: 'bpm-chip', text: label });
+    if (title) c.title = title;
+    c.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return c;
+  }
+
+  function rowGroup(label, chips) {
+    return el('div', { class: 'bpm-row' }, [
+      el('span', { class: 'bpm-row-label', text: label }),
+      el('span', { class: 'bpm-row-chips' }, chips)
+    ]);
+  }
+
+  // 紧凑体积：>=100MB 取整，避免小按钮文字过长
+  function compactSize(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    const mb = bytes / 1048576;
+    if (mb >= 1024) return (mb / 1024).toFixed(1) + 'G';
+    return (mb >= 100 ? Math.round(mb) : mb.toFixed(1)) + 'M';
+  }
+
+  // 编码排序：H.264 兼容性最好排最前，其次 HEVC、AV1
+  const CODEC_ORDER = { avc: 0, hev: 1, av01: 2 };
+
   function section(title) {
     return el('div', { class: 'bpm-section', text: title });
   }
@@ -453,12 +482,34 @@
       menu.appendChild(el('div', { class: 'bpm-divider' }));
       menu.appendChild(section('视频流（DASH，无声）'));
       if (info.videos.length) {
-        const sorted = [...info.videos].sort((a, b) => b.quality - a.quality || b.bandwidth - a.bandwidth);
-        for (const v of sorted) {
+        // 按清晰度分组，每档一行，编码做成行内小按钮
+        const groups = new Map();
+        for (const v of info.videos) {
+          if (!groups.has(v.quality)) groups.set(v.quality, []);
+          groups.get(v.quality).push(v);
+        }
+        const qualities = [...groups.keys()].sort((a, b) => b - a);
+        for (const q of qualities) {
+          const list = groups.get(q).sort(
+            (a, b) => (CODEC_ORDER[a.codecKey] ?? 9) - (CODEC_ORDER[b.codecKey] ?? 9) || b.bandwidth - a.bandwidth
+          );
+          const chips = list.map((v) =>
+            chip(
+              `${v.codec} ${compactSize(v.size)}`.trim(),
+              `${v.name} · ${v.codec} · ${formatSize(v.size)}，点击复制`,
+              () => copyText(v.url, `视频流（${v.name} · ${v.codec}）`)
+            )
+          );
           menu.appendChild(
-            item(`${v.name} · ${v.codec}`, formatSize(v.size), () => copyText(v.url, `视频流（${v.name} · ${v.codec}）`))
+            rowGroup(
+              list[0].name,
+              chips.length > 1 ? chips : [el('span', { class: 'bpm-chip is-static', text: compactSize(list[0].size) })]
+            )
           );
         }
+        menu.appendChild(
+          el('div', { class: 'bpm-empty', text: '点击编码复制该流直链；体积为估算值。' })
+        );
       } else {
         menu.appendChild(el('div', { class: 'bpm-empty', text: '未获取到视频流' }));
       }
@@ -467,9 +518,15 @@
       menu.appendChild(section('纯音频流'));
       if (info.audios.length) {
         const sorted = [...info.audios].sort((a, b) => b.bandwidth - a.bandwidth);
-        for (const a of sorted) {
-          menu.appendChild(item(`${a.name}`, formatSize(a.size), () => copyText(a.url, `音频流（${a.name}）`)));
-        }
+        const chips = sorted.map((a) =>
+          chip(
+            `${a.name.replace(/^AAC\s*/, '') || a.name} ${compactSize(a.size)}`.trim(),
+            `${a.name} · ${formatSize(a.size)}，点击复制`,
+            () => copyText(a.url, `音频流（${a.name}）`)
+          )
+        );
+        menu.appendChild(rowGroup('音频', chips));
+        menu.appendChild(el('div', { class: 'bpm-empty', text: '点击码率复制该流直链。' }));
       } else {
         menu.appendChild(el('div', { class: 'bpm-empty', text: '未获取到音频流' }));
       }

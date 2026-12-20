@@ -131,6 +131,64 @@
   color: #00aeec;
 }
 
+/* 紧凑行：一个清晰度一行，编码/码率做成行内小按钮 */
+#bili-parse-menu .bpm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 16px;
+}
+
+#bili-parse-menu .bpm-row-label {
+  flex: none;
+  color: #18191c;
+  white-space: nowrap;
+}
+
+/* 左侧清晰度名过长时允许省略，避免把右侧编码按钮挤到第二行 */
+#bili-parse-menu .bpm-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#bili-parse-menu .bpm-row-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+#bili-parse-menu .bpm-chip {
+  padding: 2px 7px;
+  border: 1px solid #e3e5e7;
+  border-radius: 12px;
+  background: #f6f7f8;
+  color: #61666d;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+#bili-parse-menu .bpm-chip:hover {
+  border-color: #00aeec;
+  background: #e6f6fb;
+  color: #00aeec;
+}
+
+#bili-parse-menu .bpm-chip.is-static {
+  cursor: default;
+  background: transparent;
+}
+
+#bili-parse-menu .bpm-chip.is-static:hover {
+  border-color: #e3e5e7;
+  background: transparent;
+  color: #61666d;
+}
+
 #bili-parse-menu .bpm-empty,
 #bili-parse-menu .bpm-error {
   padding: 8px 16px;
