@@ -5,6 +5,8 @@
   const MENU_ID = 'bili-parse-menu';
   const TOAST_ID = 'bili-parse-toast';
 
+  const site = location.hostname === 'www.youtube.com' ? 'youtube'
+    : location.hostname === 'www.douyin.com' ? 'douyin' : 'bili';
   const QUALITY_NAME = {
     127: '超高清 8K',
     126: '杜比视界',
@@ -23,13 +25,13 @@
 
   const CODEC_NAME = { avc: 'H.264', hev: 'HEVC', av01: 'AV1', mp4a: 'AAC' };
 
-  const DEFAULTS = { singleClickMode: 'mp4', preferCodec: 'auto', showToast: true };
+  const DEFAULTS = { buttonPosition: 'toolbar', singleClickMode: 'mp4', preferCodec: 'auto', showToast: true };
   let settings = { ...DEFAULTS };
 
   // ---------- 工具 ----------
   const svgNS = 'http://www.w3.org/2000/svg';
   const ICON_LINK =
-    '<path d="M10.6 13.4a1 1 0 0 0 1.4 1.4l4.6-4.6a3 3 0 0 0 0-4.2l-1.5-1.5a1 1 0 0 0-1.4 1.4l1.5 1.5a1 1 0 0 1 0 1.4l-4.6 4.6Zm2.8-2.8a1 1 0 0 0-1.4-1.4l-4.6 4.6a3 3 0 0 0 0 4.2l1.5 1.5a1 1 0 0 0 1.4-1.4l-1.5-1.5a1 1 0 0 1 0-1.4l4.6-4.6Z" fill="currentColor"/>';
+    '<path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
   const ICON_LOADING =
     '<path d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7V3Z" fill="currentColor"/>';
   const ICON_OK = '<path d="M9.5 15.6 5.9 12l-1.4 1.4 5 5 10-10-1.4-1.4-8.6 8.6Z" fill="currentColor"/>';
@@ -144,6 +146,25 @@
   // ---------- 解析 ----------
   function parseLocation() {
     const u = new URL(location.href);
+    if (site === 'youtube') {
+      const id = Media.youtubeId(u);
+      return id ? { kind: site, id, short: u.pathname.startsWith('/shorts/') } : null;
+    }
+    if (site === 'douyin') {
+      const id = u.searchParams.get('modal_id') || u.pathname.match(/^\/video\/(\d+)/)?.[1];
+      if (id && !/^\d+$/.test(id)) return null;
+      const videos = Array.from(document.querySelectorAll('video'));
+      const video = videos.filter(v => !v.ended && !v.paused).concat(videos).find(v => {
+        const r = v.getBoundingClientRect();
+        const w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
+        const h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
+        return w > 210 && h > 240 && w * h >= r.width * r.height * 0.5 && v.checkVisibility?.() !== false;
+      });
+      if (!video || (!id && !['/', '/jingxuan', '/recommend', '/follow'].includes(u.pathname))) return null;
+      const link = video.closest('[data-e2e="feed-active-video"]')?.querySelector('a[href*="/video/"]');
+      return { kind: site, id: id || link?.href.match(/\/video\/(\d+)/)?.[1], video,
+        src: video.currentSrc || video.src, index: videos.indexOf(video), short: true };
+    }
     const bvid = u.searchParams.get('bvid');
     const aid = u.searchParams.get('aid');
     const p = parseInt(u.searchParams.get('p') || '1', 10) || 1;
@@ -162,6 +183,8 @@
   function canonicalPageUrl() {
     const loc = parseLocation();
     if (!loc) return location.href;
+    if (site === 'youtube') return 'https://www.youtube.com/watch?v=' + loc.id;
+    if (site === 'douyin') return loc.id ? 'https://www.douyin.com/video/' + loc.id : '';
     if (loc.kind === 'ugc') {
       const base = loc.bvid
         ? `https://www.bilibili.com/video/${loc.bvid}`
@@ -172,13 +195,41 @@
     return location.href;
   }
 
-  let cache = { key: '', data: null, promise: null };
+  async function request(message) {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result?.ok) throw new Error(result?.error || '扩展未响应，请刷新页面');
+    return result.data;
+  }
+
+  async function resolvePlayer(loc) {
+    const info = { pageUrl: canonicalPageUrl(), videos: [], audios: [],
+      title: document.title.replace(/ - (YouTube|抖音)$/, '') };
+    const data = await request({ type: 'player', id: loc.id, index: loc.index, src: loc.src });
+    if (site === 'youtube') {
+      info.localEnabled = data.localEnabled;
+      info.pic = 'https://i.ytimg.com/vi/' + loc.id + '/hqdefault.jpg';
+      return Media.youtube(info, data);
+    }
+    if (/^\d+$/.test(data.id)) info.pageUrl = 'https://www.douyin.com/video/' + data.id;
+    info.title = data.title || loc.video.closest('[data-e2e="feed-active-video"]')
+      ?.querySelector('[data-e2e="video-desc"]')?.textContent || info.title;
+    info.pic = /^https:\/\//.test(data.pic) ? data.pic : '';
+    info.owner = data.owner;
+    info.durationSec = Number.isFinite(data.durationSec) ? data.durationSec : 0;
+    const url = data.sources.map(v => Media.safeMedia(site, v)).find(Boolean);
+    if (url) info.mp4 = { name: '当前视频', url };
+    else info.notice = '未找到可用的文件地址，请播放当前视频后重试。';
+    return info;
+  }
+
+  let cache = {};
 
   async function resolveVideo() {
     const loc = parseLocation();
     if (!loc) throw new Error('当前页面不是视频页');
+    if (site !== 'bili') return resolvePlayer(loc);
     const key = location.pathname + location.search;
-    if (cache.key === key && cache.promise) return cache.promise;
+    if (cache.key === key && Date.now() < cache.until) return cache.promise;
 
     const promise = (async () => {
       const info = { kind: loc.kind, pageUrl: canonicalPageUrl(), title: document.title.replace(/_哔哩哔哩_bilibili$/, '').trim() };
@@ -244,7 +295,7 @@
         url: a.baseUrl || a.base_url,
         backups: a.backupUrl || a.backup_url || []
       }));
-      const hi = dash.flac && dash.flac.audio ? dash.flac.audio : dash.dolby && dash.dolby.audio ? dash.dolby.audio : null;
+      const hi = dash.flac?.audio || (Array.isArray(dash.dolby?.audio) ? dash.dolby.audio[0] : dash.dolby?.audio);
       if (hi) {
         info.audios.unshift({
           quality: hi.id || 30251,
@@ -258,61 +309,36 @@
         });
       }
 
-      // 兜底：durl 直链（老接口 / DASH 不可用）
-      if (!info.videos.length && body.durl && body.durl.length) {
-        const d = body.durl[0];
-        info.videos.push({
-          quality: body.quality,
-          name: QUALITY_NAME[body.quality] || 'MP4 直链',
-          codecs: '',
-          codec: 'MP4',
-          codecKey: 'avc',
-          bandwidth: 0,
-          size: d.size || 0,
-          url: d.url,
-          backups: d.backup_url || []
-        });
-      }
-
-      // 合并音视频的 MP4 直链（durl 老接口，清晰度上限比 DASH 低）
-      try {
-        const mp4 = await biliGet(info.mp4Url);
-        const mb = mp4.data || mp4.result;
-        if (mb && mb.durl && mb.durl.length) {
-          info.mp4 = {
-            quality: mb.quality,
-            name: QUALITY_NAME[mb.quality] || 'MP4',
-            size: mb.durl[0].size || 0,
-            url: mb.durl[0].url
-          };
-          info.mp4.maxQuality = Math.max(...(mb.accept_quality || [mb.quality]));
+      // 多段 durl 不能把第一段当作整部视频，也不能误标为无声音轨。
+      let combined = body.durl?.length === 1 ? body : null;
+      if (!combined) {
+        try {
+          const mp4 = await biliGet(info.mp4Url);
+          combined = mp4.data || mp4.result;
+        } catch (err) {
+          info.notice = '合并直链请求失败：' + err.message;
         }
-      } catch (e) {
-        info.mp4 = null;
       }
-
-      // 登录 / 大会员状态：决定能拿到多高的清晰度
-      try {
-        const nav = await biliGet('https://api.bilibili.com/x/web-interface/nav');
-        const nd = nav && nav.data;
-        info.login = !!(nd && nd.isLogin);
-        info.vip = !!(nd && nd.vipStatus);
-      } catch (e) {
-        info.login = false;
-        info.vip = false;
+      if (combined?.durl?.length === 1 && combined.durl[0].url) {
+        const file = combined.durl[0];
+        info.mp4 = {
+          quality: combined.quality,
+          name: QUALITY_NAME[combined.quality] || '完整视频',
+          size: file.size || 0,
+          url: file.url.replace(/^http:/, 'https:'),
+          backups: file.backup_url || []
+        };
+      } else if (!info.notice) {
+        info.notice = '当前接口没有返回单个完整 MP4。';
       }
-      const bestDash = info.videos.length ? Math.max(...info.videos.map((v) => v.quality)) : 0;
-      info.bestDash = bestDash;
-      // 该清晰度下实际拿到的最高码率视频流是否高于合并直链
-      info.hdLocked = bestDash > (info.mp4 ? info.mp4.quality : 0);
-
       return info;
     })();
 
-    cache = { key, data: null, promise };
-    promise.catch(() => {
-      cache = { key: '', data: null, promise: null };
-    });
+    cache = { key, until: Date.now() + 5 * 60 * 1000, promise };
+    const expire = () => {
+      if (cache.promise === promise) cache = {};
+    };
+    promise.then(info => { if (!info.mp4) expire(); }, expire);
     return promise;
   }
 
@@ -341,11 +367,13 @@
     setLoading(btn, true);
     try {
       const mode = settings.singleClickMode || 'page';
-      if (mode === 'page') {
+      if (mode === 'page' && canonicalPageUrl()) {
         await copyText(canonicalPageUrl(), '视频页面链接');
         return;
       }
       const info = await resolveVideo();
+      if (!btn.isConnected || currentKey() !== lastKey) return;
+      if (mode === 'page' && info.pageUrl) return await copyText(info.pageUrl, '视频页面链接');
       if (mode === 'mp4' && info.mp4) {
         await copyText(info.mp4.url, `MP4 直链（${info.mp4.name}）`);
         return;
@@ -368,7 +396,7 @@
         await copyText(info.pic, '封面图片链接');
         return;
       }
-      await copyText(canonicalPageUrl(), '视频页面链接');
+      await openMenu(btn, info);
     } catch (err) {
       toast('解析失败：' + ((err && err.message) || err), true);
     } finally {
@@ -388,24 +416,24 @@
   }
 
   function item(label, meta, onClick) {
-    const row = el('div', { class: 'bpm-item' }, [
+    const row = el('button', { type: 'button', class: 'bpm-item' }, [
       el('span', { class: 'bpm-item-label', text: label }),
       meta ? el('span', { class: 'bpm-item-meta', text: meta }) : null
     ]);
     row.addEventListener('click', (e) => {
       e.stopPropagation();
-      onClick();
+      if (e.isTrusted && currentKey() === lastKey) onClick();
     });
     return row;
   }
 
   // 行内小按钮：用于同一清晰度下的多种编码、多种音频码率，避免铺成长列表
   function chip(label, title, onClick) {
-    const c = el('span', { class: 'bpm-chip', text: label });
+    const c = el('button', { type: 'button', class: 'bpm-chip', text: label });
     if (title) c.title = title;
     c.addEventListener('click', (e) => {
       e.stopPropagation();
-      onClick();
+      if (e.isTrusted && currentKey() === lastKey) onClick();
     });
     return c;
   }
@@ -433,7 +461,7 @@
   }
 
   function positionMenu(menu, anchor) {
-    const r = anchor.getBoundingClientRect();
+    const r = anchor?.getBoundingClientRect() || { right: innerWidth - 12, top: 0, bottom: 0 };
     const mw = menu.offsetWidth || 340;
     const mh = menu.offsetHeight || 300;
     let left = r.right - mw;
@@ -445,11 +473,63 @@
     menu.style.top = top + 'px';
   }
 
-  async function openMenu(anchor) {
+  async function saveStream(info, stream, ext, button) {
+    if (button.disabled || currentKey() !== lastKey) return;
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = '准备中…';
+    try {
+      if (site !== 'bili') {
+        await request({ type: 'download', title: info.title, label: stream.name, url: stream.url, ext });
+        toast('已提交到浏览器下载列表');
+        return;
+      }
+      // Page fetch supplies the normal Bilibili referrer. Stream to disk without buffering a film in memory.
+      const suggestedName = Media.filename([info.title, info.part].filter(Boolean).join(' '), stream.name, ext);
+      const file = await window.showSaveFilePicker({ suggestedName });
+      let response;
+      let failure;
+      for (const value of [stream.url, ...(stream.backups || [])]) {
+        const url = Media.safeMedia(site, value);
+        if (!url) continue;
+        try {
+          const res = await fetch(url);
+          if (res.status !== 200 || !res.body || /text\/|json|html/i.test(res.headers.get('content-type') || '')) {
+            await res.body?.cancel();
+            throw new Error('媒体响应异常 (' + res.status + ')');
+          }
+          response = res;
+          break;
+        } catch (err) { failure = err; }
+      }
+      if (!response) throw failure || new Error('无可用下载地址');
+      button.textContent = '保存中…';
+      const writable = await file.createWritable();
+      await response.body.pipeTo(writable);
+      toast('已保存 ' + file.name);
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        cache = {};
+        toast('下载失败：' + err.message + '，请重新解析', true);
+      }
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  }
+
+  function downloadButton(info, stream, ext, label = '↓') {
+    const button = chip(label, '下载 ' + stream.name, () => saveStream(info, stream, ext, button));
+    button.setAttribute('aria-label', '下载 ' + stream.name);
+    button.classList.add('bpm-save');
+    return button;
+  }
+
+  async function openMenu(anchor, resolved) {
     closeMenu();
     menuOpen = true;
-    anchor.classList.add('is-open');
-    const menu = el('div', { id: MENU_ID });
+    anchor?.classList.add('is-open');
+    const menu = el('div', { id: MENU_ID, 'data-site': site });
     menu.addEventListener('contextmenu', (e) => e.preventDefault());
     document.body.appendChild(menu);
 
@@ -461,26 +541,56 @@
     positionMenu(menu, anchor);
 
     try {
-      const info = await resolveVideo();
-      if (!document.getElementById(MENU_ID)) return; // 菜单已被关闭
-      menu.innerHTML = '';
+      const info = resolved || await resolveVideo();
+      if (!menu.isConnected) return;
+      if (currentKey() !== lastKey) return closeMenu();
+      menu.replaceChildren();
       const sub = [info.owner, info.part, info.durationSec ? Math.round(info.durationSec) + ' 秒' : '']
         .filter(Boolean)
         .join(' · ');
       menu.appendChild(
         el('div', { class: 'bpm-head' }, [
-          el('div', { class: 'bpm-title', text: info.title || 'B站视频' }),
+          el('div', { class: 'bpm-title', text: info.title || '当前视频' }),
           el('div', { class: 'bpm-sub', text: sub || info.pageUrl })
         ])
       );
 
-      menu.appendChild(section('基本信息'));
-      menu.appendChild(item('复制视频页面链接', '', () => copyText(info.pageUrl, '视频页面链接')));
-      menu.appendChild(item('复制标题 + 链接', '', () => copyText(`${info.title}\n${info.pageUrl}`, '标题 + 链接')));
-      if (info.pic) menu.appendChild(item('复制封面图片链接', '', () => copyText(info.pic, '封面图片链接')));
-
-      menu.appendChild(el('div', { class: 'bpm-divider' }));
-      menu.appendChild(section('视频流（DASH，无声）'));
+      if (info.mp4) {
+        const mp4 = info.mp4;
+        menu.appendChild(rowGroup(mp4.name + ' · MP4', [
+          chip('复制直链', formatSize(mp4.size), () => copyText(mp4.url, 'MP4 直链')),
+          downloadButton(info, mp4, 'mp4', '下载视频')
+        ]));
+      }
+      if (info.notice) menu.appendChild(el('div', { class: 'bpm-empty', text: info.notice }));
+      if (info.allowLocal && info.localEnabled) {
+        const local = chip('本机下载', '由本机 yt-dlp 和 FFmpeg 保存到下载目录', async () => {
+          if (local.disabled || currentKey() !== lastKey) return;
+          local.disabled = true;
+          local.textContent = '正在下载…';
+          try {
+            const name = await request({ type: 'localDownload', id: lastKey });
+            toast('已下载到 Downloads：' + name);
+          } catch (err) {
+            toast(err.message, true);
+          } finally {
+            local.disabled = false;
+            local.textContent = '本机下载';
+          }
+        });
+        menu.appendChild(rowGroup('高清音画合并', [local]));
+      }
+      if (info.allowLocal && !info.localEnabled && !info.mp4) {
+        menu.appendChild(el('div', { class: 'bpm-empty', text: '可在扩展设置中启用 Windows 本机下载，自动合并音画。' }));
+      }
+      const links = [];
+      if (info.pageUrl) {
+        links.push(chip('页面链接', '', () => copyText(info.pageUrl, '视频页面链接')));
+        links.push(chip('标题 + 链接', '', () => copyText(info.title + '\n' + info.pageUrl, '标题 + 链接')));
+      }
+      if (info.pic) links.push(chip('封面', '', () => copyText(info.pic, '封面图片链接')));
+      if (links.length) menu.appendChild(rowGroup('复制', links));
+      if (info.videos.length) menu.appendChild(section('视频流 · 无声'));
       if (info.videos.length) {
         // 按清晰度分组，每档一行，编码做成行内小按钮
         const groups = new Map();
@@ -493,74 +603,33 @@
           const list = groups.get(q).sort(
             (a, b) => (CODEC_ORDER[a.codecKey] ?? 9) - (CODEC_ORDER[b.codecKey] ?? 9) || b.bandwidth - a.bandwidth
           );
-          const chips = list.map((v) =>
-            chip(
-              `${v.codec} ${compactSize(v.size)}`.trim(),
-              `${v.name} · ${v.codec} · ${formatSize(v.size)}，点击复制`,
-              () => copyText(v.url, `视频流（${v.name} · ${v.codec}）`)
-            )
-          );
-          menu.appendChild(
-            rowGroup(
-              list[0].name,
-              chips.length > 1 ? chips : [el('span', { class: 'bpm-chip is-static', text: compactSize(list[0].size) })]
-            )
-          );
+          const chips = list.map(v => el('span', { class: 'bpm-pair' }, [
+            chip((v.codec + ' ' + compactSize(v.size)).trim(), '复制视频流直链', () => copyText(v.url, v.name)),
+            downloadButton(info, v, v.ext || 'm4s')
+          ]));
+          menu.appendChild(rowGroup(list[0].name, chips));
         }
-        menu.appendChild(
-          el('div', { class: 'bpm-empty', text: '点击编码复制该流直链；体积为估算值。' })
-        );
-      } else {
-        menu.appendChild(el('div', { class: 'bpm-empty', text: '未获取到视频流' }));
       }
-
-      menu.appendChild(el('div', { class: 'bpm-divider' }));
-      menu.appendChild(section('纯音频流'));
       if (info.audios.length) {
+        menu.appendChild(section('纯音频'));
         const sorted = [...info.audios].sort((a, b) => b.bandwidth - a.bandwidth);
-        const chips = sorted.map((a) =>
-          chip(
-            `${a.name.replace(/^AAC\s*/, '') || a.name} ${compactSize(a.size)}`.trim(),
-            `${a.name} · ${formatSize(a.size)}，点击复制`,
-            () => copyText(a.url, `音频流（${a.name}）`)
-          )
-        );
-        menu.appendChild(rowGroup('音频', chips));
-        menu.appendChild(el('div', { class: 'bpm-empty', text: '点击码率复制该流直链。' }));
-      } else {
-        menu.appendChild(el('div', { class: 'bpm-empty', text: '未获取到音频流' }));
-      }
-
-      if (info.mp4) {
-        menu.appendChild(el('div', { class: 'bpm-divider' }));
-        menu.appendChild(section('音视频合并直链'));
-        menu.appendChild(
-          item(`MP4（${info.mp4.name}，含声音）`, formatSize(info.mp4.size), () =>
-            copyText(info.mp4.url, `MP4 直链（${info.mp4.name}）`)
-          )
-        );
-        if (info.hdLocked) {
-          const reason = !info.login
-            ? '未登录：合并直链最高只到 ' + info.mp4.name + '。登录 B 站后重新打开菜单可拿更高清晰度。'
-            : '合并直链只到 ' + info.mp4.name + '（该接口上限）。更高清晰度请用上方「视频流」+「纯音频流」自行合并。';
-          menu.appendChild(el('div', { class: 'bpm-empty', text: reason }));
+        for (const a of sorted) {
+          menu.appendChild(rowGroup(a.name + (a.ext ? ' · ' + a.codec : ''), [
+            chip(compactSize(a.size) || '复制', '复制音频流直链', () => copyText(a.url, a.name)),
+            downloadButton(info, a, a.ext || 'm4s')
+          ]));
         }
       }
-
-      menu.appendChild(el('div', { class: 'bpm-divider' }));
-      menu.appendChild(
-        el('div', {
-          class: 'bpm-empty',
-          text: '提示：直链需带 Referer: https://www.bilibili.com 才能下载，有效期约 2 小时。视频流无声，需与音频流一起下载后用 ffmpeg 合并。'
-        })
-      );
+      if (info.videos.length || info.audios.length) {
+        menu.appendChild(el('div', { class: 'bpm-empty', text: '点编码或大小复制直链，点 ↓ 保存单独的流。音画分离时需自行合并。' }));
+      }
       positionMenu(menu, anchor);
     } catch (err) {
-      if (!document.getElementById(MENU_ID)) return;
-      menu.innerHTML = '';
+      if (!menu.isConnected) return;
+      menu.replaceChildren();
       menu.appendChild(el('div', { class: 'bpm-head' }, [el('div', { class: 'bpm-title', text: '解析失败' })]));
       menu.appendChild(el('div', { class: 'bpm-error', text: (err && err.message) || String(err) }));
-      menu.appendChild(item('复制视频页面链接', '', () => copyText(canonicalPageUrl(), '视频页面链接')));
+      if (canonicalPageUrl()) menu.appendChild(item('复制视频页面链接', '', () => copyText(canonicalPageUrl(), '视频页面链接')));
       positionMenu(menu, anchor);
     }
   }
@@ -590,47 +659,99 @@
   );
   window.addEventListener('resize', () => menuOpen && closeMenu());
 
-  // ---------- 按钮挂载 ----------
-  // ---------- 按钮挂载 ----------
-  // 按钮挂在 document.body 上，用 fixed 定位跟随工具栏位置。
-  // 不往 .video-toolbar-right / .toolbar-right 里插节点：那是 B 站 SSR + Vue 水合的容器，
-  // 插入外部节点会让水合错位，导致「稿件举报 / 记笔记」等原生按钮无法渲染。
-  function findAnchor() {
-    const right = document.querySelector('.video-toolbar-right');
-    if (right) return { node: right, ogv: false, gap: 24 };
-    const ogv = document.querySelector('.toolbar-right');
-    if (ogv) return { node: ogv, ogv: true, gap: 12 };
-    return null;
+  // 独立挂载，避免干扰 B 站的 Vue 水合和其他站点的原生操作栏。
+  function currentPlayer(loc) {
+    if (loc.video) return loc.video;
+    if (site === 'bili') return document.querySelector('#bilibili-player, .bpx-player-container, .bpx-player-video-wrap video');
+    if (loc.short) return document.querySelector('ytd-reel-video-renderer[is-active] video') || document.querySelector('ytd-shorts video');
+    return document.querySelector('ytd-watch-flexy #movie_player, #movie_player');
   }
 
-  function place() {
-    const btn = document.getElementById(BTN_ID);
-    if (!btn) return;
-    const anchor = findAnchor();
-    if (!anchor || !parseLocation()) {
+  function place(btn, loc) {
+    const hide = () => {
       btn.style.display = 'none';
-      return;
-    }
-    const r = anchor.node.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) {
-      btn.style.display = 'none';
-      return;
-    }
+      if (btn.classList.contains('is-open')) closeMenu();
+    };
+    if (!loc || document.fullscreenElement) return hide();
+    const rect = selector => document.querySelector(selector)?.getBoundingClientRect();
+    const player = currentPlayer(loc);
+    const video = player?.getBoundingClientRect();
+    const floating = ['hover', 'always'].includes(settings.buttonPosition);
+    let x, y, compact = false, round = false;
     btn.style.display = 'inline-flex';
-    btn.classList.toggle('is-ogv', anchor.ogv);
-    const w = btn.offsetWidth;
-    const h = btn.offsetHeight;
-    let left = r.left - anchor.gap - w;
-    if (left < 8) left = Math.max(8, r.right - w);
-    btn.style.left = Math.round(left) + 'px';
-    btn.style.top = Math.round(r.top + (r.height - h) / 2) + 'px';
+    if (floating) {
+      if (!video || video.width < 100 || video.height < 120) return hide();
+      if (settings.buttonPosition === 'hover' && !menuOpen && !btn.matches(':hover')
+        && !player.matches(':hover') && !player.parentElement?.matches('xgplayer:hover, [data-e2e="player-container"]:hover')) return hide();
+      compact = round = true;
+      x = video.right - 56;
+      y = video.top + 16;
+    } else if (loc.short) {
+      const share = site === 'douyin' && rect('[data-e2e="detail-video-info"] [data-e2e="video-share-icon-container"]');
+      const published = share?.width && rect('[data-e2e="detail-video-publish-time"]');
+      if (published && published.left - share.right > 204) {
+        x = share.right + 28;
+        y = share.top + share.height / 2 - 12;
+      } else {
+        if (!video?.width || video.bottom <= 80 || video.top >= innerHeight) return hide();
+        const rail = site === 'youtube' ? rect('ytd-reel-video-renderer[is-active] #actions')
+          : player.closest('[data-e2e="feed-active-video"]')?.querySelector('[data-e2e="video-like"], [data-e2e="video-player-digg"]')?.getBoundingClientRect();
+        compact = round = true;
+        if (rail?.width > 0 && rail.width < 96 && rail.left >= video.right && rail.top > Math.max(video.top, 56) + 60) {
+          x = rail.left + (rail.width - 40) / 2;
+          y = rail.top - 54;
+        } else {
+          // 仅使用画面外的空白边距，不覆盖视频或已有控件。
+          x = video.right + 8;
+          y = Math.max(video.top, 56) + 16;
+          if (x + 40 > innerWidth) x = video.left - 48;
+          const hit = document.elementsFromPoint(x + 20, y + 20)
+            .find(el => !el.closest('#' + BTN_ID + ', #' + MENU_ID));
+          if (!hit?.contains(player)) return hide();
+        }
+        if (y + 40 > video.bottom) return hide();
+      }
+    } else {
+      const bili = site === 'bili';
+      const regular = bili && rect('.video-toolbar-right');
+      const right = bili ? regular || rect('.toolbar-right')
+        : rect('ytd-watch-metadata #top-level-buttons-computed') || rect('ytd-watch-metadata #actions-inner > *');
+      const left = rect(bili ? (regular ? '.video-toolbar-left' : '.toolbar-left') : 'ytd-watch-metadata #owner');
+      if (!right?.width || !right.height || right.bottom < 0 || right.top > innerHeight) return hide();
+      btn.classList.toggle('is-ogv', bili && !regular);
+      const minX = (left?.right || 0) + (bili ? 10 : 12);
+      const gap = bili ? (regular ? 24 : 12) : 8;
+      compact = right.left - gap - minX < (bili ? 82 : 100);
+      btn.classList.toggle('is-compact', compact);
+      btn.classList.remove('is-short');
+      x = right.left - (compact ? 6 : gap) - btn.offsetWidth;
+      y = right.top + (right.height - btn.offsetHeight) / 2;
+      // 最窄时由扩展弹窗提供入口，绝不把按钮挪到视频画面里。
+      if (x < minX) return hide();
+    }
+    btn.classList.toggle('is-compact', compact);
+    btn.classList.toggle('is-short', round);
+    btn.title = compact ? '解析与下载' : '单击复制，右键或双击打开下载菜单';
+    x = Math.round(x);
+    y = Math.round(y);
+    const w = btn.offsetWidth, h = btn.offsetHeight;
+    if (x < 0 || x + w > innerWidth || y < 0 || y + h > innerHeight) return hide();
+    if (!floating && video?.width && x < video.right && x + w > video.left && y < video.bottom && y + h > video.top) return hide();
+    if (site === 'douyin') {
+      const underneath = document.elementsFromPoint(x + w / 2, y + h / 2)
+        .find(el => !el.closest('#' + BTN_ID + ', #' + MENU_ID));
+      if (underneath && !underneath.closest('[data-e2e="video-detail"], [data-e2e="feed-active-video"], [data-e2e="player-container"], xgplayer')
+        && underneath !== loc.video && !underneath.contains(loc.video) && underneath.getBoundingClientRect().width > innerWidth * .8) return hide();
+    }
+    btn.style.left = x + 'px';
+    btn.style.top = y + 'px';
   }
 
-  function mount() {
+  function mount(loc) {
     let btn = document.getElementById(BTN_ID);
     if (!btn) {
-      if (!parseLocation()) return;
-      btn = el('div', { id: BTN_ID, title: '单击：复制视频链接｜右键 / 双击：更多复制选项' });
+      btn = el('button', { id: BTN_ID, type: 'button', 'data-site': site,
+        'aria-label': '解析视频', title: '单击复制，右键或双击打开下载菜单' });
       const svg = document.createElementNS(svgNS, 'svg');
       svg.setAttribute('class', 'bili-parse-icon');
       svg.setAttribute('viewBox', '0 0 24 24');
@@ -640,18 +761,32 @@
       btn.appendChild(svg);
       btn.appendChild(el('span', { class: 'bili-parse-text', text: '解析' }));
 
+      const more = el('span', { class: 'bili-parse-more', title: '下载与更多选项' });
+      const chevron = document.createElementNS(svgNS, 'svg');
+      chevron.setAttribute('viewBox', '0 0 16 16');
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.innerHTML = '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>';
+      more.appendChild(chevron);
+      btn.appendChild(more);
       // 单击延迟执行：若紧接着发生双击，则取消复制、只打开菜单
       let clickTimer = null;
       btn.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(clickTimer);
+        if (e.target === more || btn.classList.contains('is-compact') || e.detail === 0) {
+          if (menuOpen) closeMenu();
+          else openMenu(btn);
+          return;
+        }
         clickTimer = setTimeout(() => {
           clickTimer = null;
-          handleSingleClick(btn);
+          if (btn.isConnected && currentKey() === lastKey) handleSingleClick(btn);
         }, 240);
       });
       btn.addEventListener('dblclick', (e) => {
+        if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(clickTimer);
@@ -659,6 +794,7 @@
         openMenu(btn);
       });
       btn.addEventListener('contextmenu', (e) => {
+        if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(clickTimer);
@@ -668,7 +804,7 @@
 
       document.body.appendChild(btn);
     }
-    place();
+    place(btn, loc);
   }
 
   function unmount() {
@@ -677,37 +813,65 @@
     if (btn) btn.remove();
   }
 
+  // 操作栏无空位时，仍可从浏览器的扩展弹窗主动打开菜单。
+  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (sender.id !== chrome.runtime.id || !['hasVideo', 'openVideoMenu'].includes(msg?.type)) return;
+    const available = !!parseLocation() && !document.fullscreenElement;
+    if (available && msg.type === 'openVideoMenu') {
+      tick();
+      openMenu(null);
+    }
+    respond(available);
+  });
+
   // 设置
   chrome.storage.local.get(DEFAULTS, (v) => {
     settings = { ...DEFAULTS, ...(v || {}) };
+    schedule();
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    for (const [k, c] of Object.entries(changes)) if (k in settings) settings[k] = c.newValue;
+    for (const [k, c] of Object.entries(changes)) if (k in settings) settings[k] = c.newValue ?? DEFAULTS[k];
+    if (changes.buttonPosition) {
+      closeMenu();
+      schedule();
+    }
   });
 
-  // SPA 路由变化：重新挂载并清空缓存
-  let lastHref = location.href;
+  function currentKey(loc = parseLocation()) {
+    if (!loc) return '';
+    if (site === 'youtube') return loc.id;
+    if (site === 'douyin') return loc.id || loc.src || 'feed';
+    return location.pathname + location.search;
+  }
+  let lastKey;
   function tick() {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      cache = { key: '', data: null, promise: null };
+    const loc = parseLocation();
+    const key = currentKey(loc);
+    if (key !== lastKey) {
+      lastKey = key;
+      cache = {};
       unmount();
     }
-    mount();
+    if (key) mount(loc);
   }
-  const observer = new MutationObserver(tick);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  let placeRaf = 0;
-  const schedulePlace = () => {
-    if (placeRaf) return;
-    placeRaf = requestAnimationFrame(() => {
-      placeRaf = 0;
-      place();
+  let frame;
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      tick();
     });
-  };
-  window.addEventListener('scroll', schedulePlace, { capture: true, passive: true });
-  window.addEventListener('resize', schedulePlace);
-  setInterval(tick, 1500);
+  }
+  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+  for (const event of ['resize', 'scroll', 'popstate', 'yt-navigate-finish', 'loadedmetadata', 'play', 'fullscreenchange']) {
+    window.addEventListener(event, schedule, { capture: true, passive: true });
+  }
+  for (const event of ['pointerover', 'pointerout']) {
+    document.addEventListener(event, () => {
+      if (settings.buttonPosition === 'hover') schedule();
+    }, { capture: true, passive: true });
+  }
+  setInterval(schedule, 1500);
   tick();
 })();

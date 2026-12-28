@@ -1,17 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "B站视频解析助手",
-  "short_name": "B站解析",
-  "version": "1.0.0",
-  "description": "在B站视频下方工具栏添加解析按钮：单击复制完整视频直链，右键或双击打开详细菜单，可复制页面链接、封面、纯音频流、视频流等。",
-  "permissions": ["storage", "clipboardWrite"],
-  "host_permissions": ["https://api.bilibili.com/*"],
+  "name": "视频解析助手",
+  "short_name": "视频解析",
+  "version": "1.1.1",
+  "description": "在哔哩哔哩、YouTube 和抖音视频页复制链接、查看可用音视频流或下载文件。",
+  "permissions": ["storage", "clipboardWrite", "downloads", "scripting"],
+  "optional_permissions": ["nativeMessaging"],
+  "host_permissions": ["https://api.bilibili.com/*", "https://www.youtube.com/*", "https://www.douyin.com/*"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "B站视频解析助手"
+    "default_title": "视频解析助手"
   },
   "icons": {
     "16": "icons/icon16.png",
@@ -23,9 +24,11 @@
     {
       "matches": [
         "https://www.bilibili.com/video/*",
-        "https://www.bilibili.com/bangumi/play/*"
+        "https://www.bilibili.com/bangumi/play/*",
+        "https://www.youtube.com/*",
+        "https://www.douyin.com/*"
       ],
-      "js": ["content.js"],
+      "js": ["media.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

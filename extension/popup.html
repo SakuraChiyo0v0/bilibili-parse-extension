@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>B站视频解析助手</title>
+    <title>视频解析助手</title>
     <style>
       :root {
         color-scheme: light;
@@ -21,7 +21,7 @@
       }
       p.tip {
         margin: 0 0 12px;
-        color: #9499a0;
+        color: #61666d;
         line-height: 1.5;
       }
       label {
@@ -51,20 +51,46 @@
         color: #00aeec;
         min-height: 18px;
       }
-      kbd {
-        padding: 1px 5px;
-        border: 1px solid #e3e5e7;
-        border-radius: 4px;
-        background: #f6f7f8;
-        font-size: 12px;
+      summary {
+        cursor: pointer;
+        color: #17698b;
+      }
+      details {
+        margin-top: 14px;
+        line-height: 1.6;
+      }
+      #currentVideo {
+        width: 100%;
+        padding: 8px;
+        background: #086c98;
+        color: white;
+        border: 0;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      #native {
+        background: #ecf7fc;
+        color: #075f87;
+        border: 0;
+        padding: 6px 12px;
+        border-radius: 6px;
+        cursor: pointer;
       }
     </style>
   </head>
   <body>
-    <h1>B站视频解析助手</h1>
-    <p class="tip">视频下方出现「解析」按钮：<kbd>单击</kbd> 直接复制，<kbd>右键</kbd> 或 <kbd>双击</kbd> 打开详细菜单。</p>
+    <h1>视频解析助手</h1>
+    <p class="tip">哔哩哔哩 · YouTube · 抖音<br>单击「解析」复制，点下拉箭头、右键或双击查看下载选项。圆形按钮直接打开菜单。</p>
 
-    <label for="singleClickMode">单击复制的链接类型</label>
+    <button id="currentVideo" type="button" hidden>解析当前视频</button>
+    <label for="buttonPosition">解析图标位置</label>
+    <select id="buttonPosition">
+      <option value="toolbar">画面外的操作栏</option>
+      <option value="hover">视频右上角 · 鼠标移入时显示</option>
+      <option value="always">视频右上角 · 始终显示</option>
+    </select>
+
+    <label for="singleClickMode">单击「解析」时复制</label>
     <select id="singleClickMode">
       <option value="mp4">完整视频直链（MP4，含声音）</option>
       <option value="video">视频流（最高清晰度，无声）</option>
@@ -83,10 +109,16 @@
 
     <div class="row">
       <input type="checkbox" id="showToast" />
-      <span>复制后显示提示</span>
+      <span>显示复制与下载提示</span>
     </div>
 
-    <div class="saved" id="saved"></div>
+    <details>
+      <summary>YouTube 本机下载（Windows 可选）</summary>
+      <p>仅用于公开视频。运行配套目录里的 setup.cmd，粘贴下方扩展 ID，完成后在此授权。</p>
+      <code id="extensionId" style="user-select:all"></code>
+      <p><button id="native" type="button">启用本机下载</button></p>
+    </details>
+    <div class="saved" id="saved" role="status"></div>
     <script src="popup.js"></script>
   </body>
 </html>
