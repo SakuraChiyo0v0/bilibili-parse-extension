@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "视频解析助手",
   "short_name": "视频解析",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "在哔哩哔哩、YouTube 和抖音视频页复制链接、查看可用音视频流或下载文件。",
   "permissions": ["storage", "clipboardWrite", "downloads", "scripting"],
   "optional_permissions": ["nativeMessaging"],
@@ -24,11 +24,12 @@
     {
       "matches": [
         "https://www.bilibili.com/video/*",
+        "https://www.bilibili.com/zh-Hans/video/*",
         "https://www.bilibili.com/bangumi/play/*",
         "https://www.youtube.com/*",
         "https://www.douyin.com/*"
       ],
-      "js": ["media.js", "content.js"],
+      "js": ["media.js", "mux.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

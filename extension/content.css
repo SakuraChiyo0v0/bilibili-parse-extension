@@ -63,25 +63,6 @@
   }
 }
 
-#bili-parse-btn .bili-parse-more {
-  display: grid;
-  place-items: center;
-  width: 21px;
-  height: 24px;
-  flex: none;
-  padding: 0;
-  box-sizing: border-box;
-  border-radius: 12px;
-}
-#bili-parse-btn .bili-parse-more > svg {
-  display: block;
-  width: 16px;
-  height: 16px;
-  pointer-events: none;
-}
-#bili-parse-btn .bili-parse-more:hover {
-  background: rgba(128, 128, 128, .18);
-}
 #bili-parse-btn[data-site="douyin"]:not(.is-compact) {
   color: rgba(255,255,255,.82);
   font-weight: 600;
@@ -92,7 +73,7 @@
 #bili-parse-btn[data-site="youtube"] {
   background: var(--yt-spec-badge-chip-background, #f2f2f2);
   color: var(--yt-spec-text-primary, #0f0f0f);
-  padding: 0 7px 0 13px;
+  padding: 0 13px;
   height: 40px;
   border-radius: 20px;
 }
@@ -103,8 +84,7 @@
   width: 20px;
   height: 20px;
 }
-#bili-parse-btn.is-compact .bili-parse-text,
-#bili-parse-btn.is-compact .bili-parse-more {
+#bili-parse-btn.is-compact .bili-parse-text {
   display: none;
 }
 #bili-parse-btn.is-compact {
@@ -134,9 +114,11 @@
   --line: #e3e5e7;
   --paper: #fff;
   --chip: #f6f7f8;
-  --accent: #007aab;
+  --accent: #066d92;
+  --error: #a92139;
+  outline: none;
   box-sizing: border-box;
-  width: min(382px, 100vw - 16px);
+  width: min(402px, 100vw - 16px);
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
   max-height: min(76vh, 580px);
@@ -154,6 +136,10 @@
 }
 
 #bili-parse-menu .bpm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   padding: 6px 16px 12px;
   margin-bottom: 5px;
   border-bottom: 1px solid var(--line);
@@ -180,34 +166,91 @@
   font-size: 12px;
 }
 
-#bili-parse-menu .bpm-item {
+#bili-parse-menu .bpm-files {
+  padding: 10px 16px 4px;
+}
+
+#bili-parse-menu .bpm-pick,
+#bili-parse-menu .bpm-hint,
+#bili-parse-menu .bpm-status:not([hidden]),
+#bili-parse-menu .bpm-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 16px;
-  cursor: pointer;
+  gap: 8px;
 }
 
-#bili-parse-menu .bpm-item:hover {
+#bili-parse-menu .bpm-quality {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--chip);
-}
-
-#bili-parse-menu .bpm-item-label {
-  overflow: hidden;
+  color: var(--ink);
+  font: inherit;
+  padding: 0 6px;
+  cursor: pointer;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-#bili-parse-menu .bpm-item-meta {
-  flex: none;
+#bili-parse-menu .bpm-pick .bpm-save {
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+#bili-parse-menu .bpm-hint {
+  min-height: 26px;
+  margin-top: 5px;
   color: var(--muted);
   font-size: 12px;
 }
 
-#bili-parse-menu .bpm-item.is-active .bpm-item-label::after {
-  content: "（当前）";
-  color: var(--accent);
+#bili-parse-menu .bpm-status {
+  margin: 4px 16px;
+  padding: 8px 10px;
+  background: var(--chip);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+#bili-parse-menu .bpm-streams {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+}
+
+#bili-parse-menu .bpm-streams summary {
+  cursor: pointer;
+  padding: 10px 16px;
+  font-weight: 500;
+}
+
+#bili-parse-menu .bpm-footer {
+  border-top: 1px solid var(--line);
+  padding: 7px 12px 0;
+  justify-content: flex-end;
+}
+
+#bili-parse-menu .bpm-head .bpm-close,
+#bili-parse-menu .bpm-footer .bpm-chip,
+#bili-parse-menu .bpm-hint .bpm-chip {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+#bili-parse-menu .bpm-head .bpm-close {
+  font-size: 20px;
+  line-height: 22px;
+  padding: 0 5px;
+}
+
+#bili-parse-menu :is(button, select, summary):focus-visible,
+#bili-parse-btn:focus-visible {
+  outline: 2px solid #2185c4;
+  outline-offset: 1px;
 }
 
 /* 紧凑行：一个清晰度一行，编码/码率做成行内小按钮 */
@@ -257,7 +300,6 @@
   color: var(--accent);
 }
 
-#bili-parse-menu .bpm-item,
 #bili-parse-menu .bpm-chip {
   font-family: inherit;
   margin: 0;
@@ -300,6 +342,7 @@ html[dark] #bili-parse-menu[data-site="youtube"],
   --chip: #303137;
   --line: #45464d;
   --accent: #3567bd;
+  --error: #ff9dac;
   color-scheme: dark;
 }
 #bili-parse-menu[data-site="douyin"] {
@@ -314,13 +357,13 @@ html[dark] #bili-parse-menu[data-site="youtube"],
 }
 
 #bili-parse-menu .bpm-error {
-  color: #f25d8e;
+  color: var(--error);
 }
 
-#bili-parse-menu .bpm-divider {
-  height: 1px;
-  margin: 6px 0;
-  background: var(--line);
+@media (max-width: 380px) {
+  #bili-parse-menu .bpm-pick { flex-direction: column; align-items: stretch; }
+  #bili-parse-menu .bpm-quality { flex: none; width: 100%; }
+  #bili-parse-menu .bpm-row { flex-wrap: wrap; }
 }
 
 /* 复制提示 */
@@ -334,7 +377,7 @@ html[dark] #bili-parse-menu[data-site="youtube"],
   padding: 10px 18px;
   border-radius: 8px;
   background: rgba(24, 25, 28, 0.92);
-  color: var(--paper);
+  color: #fff;
   font-size: 14px;
   white-space: nowrap;
   overflow: hidden;

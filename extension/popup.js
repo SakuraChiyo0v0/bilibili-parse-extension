@@ -3,6 +3,7 @@ const ids = Object.keys(DEFAULTS);
 
 function load() {
   chrome.storage.local.get(DEFAULTS, (v) => {
+    if (v.singleClickMode === 'menu') v.singleClickMode = 'mp4';
     for (const id of ids) {
       const node = document.getElementById(id);
       if (node.type === 'checkbox') node.checked = !!v[id];

@@ -1,16 +1,10 @@
 importScripts('media.js');
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get({ singleClickMode: 'mp4', preferCodec: 'auto', showToast: true }, (cur) => {
-    chrome.storage.local.set(cur);
-  });
-});
-
 async function handle(msg, sender) {
   const page = new URL(sender.url);
   const site = ({ 'www.bilibili.com': 'bili', 'www.youtube.com': 'youtube', 'www.douyin.com': 'douyin' })[page.hostname];
   if (!site || !sender.tab || sender.frameId !== 0 || page.protocol !== 'https:') throw new Error('无效页面');
   if (msg.type === 'biliFetch' && site === 'bili' && new URL(msg.url).origin === 'https://api.bilibili.com') {
-    const res = await fetch(msg.url, { credentials: 'include', headers: { Accept: 'application/json' } });
+    const res = await fetch(msg.url, { credentials: 'include', signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
@@ -33,7 +27,18 @@ async function handle(msg, sender) {
     if (!await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) {
       throw new Error('请先在扩展设置中启用本机下载');
     }
-    const reply = await chrome.runtime.sendNativeMessage('com.sakurachiyo.video_download', { id: msg.id });
+    let reply;
+    try {
+      reply = await chrome.runtime.sendNativeMessage('com.sakurachiyo.video_download', { id: msg.id });
+    } catch (err) {
+      if (/native messaging host not found/i.test(err.message)) {
+        throw new Error('找不到本机组件。请运行 native/setup.cmd，并填入扩展设置里的 ID');
+      }
+      if (/access to the specified native messaging host is forbidden/i.test(err.message)) {
+        throw new Error('本机组件与扩展 ID 不匹配，请用当前 ID 重新运行 native/setup.cmd');
+      }
+      throw err;
+    }
     if (!reply?.ok) throw new Error(reply?.error || '本机下载失败');
     return reply.name;
   }

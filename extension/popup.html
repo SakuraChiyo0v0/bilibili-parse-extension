@@ -48,7 +48,7 @@
       }
       .saved {
         margin-top: 10px;
-        color: #00aeec;
+        color: #086c98;
         min-height: 18px;
       }
       summary {
@@ -80,28 +80,28 @@
   </head>
   <body>
     <h1>视频解析助手</h1>
-    <p class="tip">哔哩哔哩 · YouTube · 抖音<br>单击「解析」复制，点下拉箭头、右键或双击查看下载选项。圆形按钮直接打开菜单。</p>
+    <p class="tip">左键下载 · 右键复制 · Shift + 左键选画质</p>
 
-    <button id="currentVideo" type="button" hidden>解析当前视频</button>
-    <label for="buttonPosition">解析图标位置</label>
+    <button id="currentVideo" type="button" hidden>打开当前视频的下载菜单</button>
+    <label for="buttonPosition">下载图标位置</label>
     <select id="buttonPosition">
       <option value="toolbar">画面外的操作栏</option>
       <option value="hover">视频右上角 · 鼠标移入时显示</option>
       <option value="always">视频右上角 · 始终显示</option>
     </select>
 
-    <label for="singleClickMode">单击「解析」时复制</label>
+    <label for="singleClickMode">右键复制内容</label>
     <select id="singleClickMode">
-      <option value="mp4">完整视频直链（MP4，含声音）</option>
-      <option value="video">视频流（最高清晰度，无声）</option>
-      <option value="audio">纯音频流</option>
+      <option value="mp4">完整 MP4 直链（没有时复制页面链接）</option>
+      <option value="video">视频流直链（无声）</option>
+      <option value="audio">纯音频直链</option>
       <option value="page">视频页面链接</option>
       <option value="cover">封面图片链接</option>
     </select>
 
     <label for="preferCodec">视频流编码偏好</label>
     <select id="preferCodec">
-      <option value="auto">自动（码率优先）</option>
+      <option value="auto">自动（合并优先 H.264）</option>
       <option value="avc">H.264（兼容性最好）</option>
       <option value="hev">HEVC（体积更小）</option>
       <option value="av01">AV1</option>
@@ -109,7 +109,7 @@
 
     <div class="row">
       <input type="checkbox" id="showToast" />
-      <span>显示复制与下载提示</span>
+      <label style="margin:0;font-weight:400" for="showToast">显示复制与下载提示</label>
     </div>
 
     <details>
