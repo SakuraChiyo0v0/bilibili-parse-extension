@@ -46,6 +46,7 @@ const Media = (() => {
       }
       const details = data.videoDetails;
       const formats = [];
+      let indirect = false;
       // The live player sometimes omits formats present in the same video's
       // initial response. Never reuse them across navigation or a denied state.
       if (!details.isLive && data.playabilityStatus?.status === 'OK') {
@@ -54,7 +55,9 @@ const Media = (() => {
           if (response?.videoDetails?.videoId !== id || response.videoDetails.isLive ||
               response.playabilityStatus?.status !== 'OK') continue;
           const sd = response.streamingData || {};
+          if (sd.serverAbrStreamingUrl || sd.dashManifestUrl || sd.hlsManifestUrl) indirect = true;
           for (const f of [...(sd.formats || []), ...(sd.adaptiveFormats || [])]) {
+            if (f.signatureCipher || f.cipher || f.drmFamilies) indirect = true;
             if (!f.url || seen.has(f.url) || f.drmFamilies || f.signatureCipher || f.cipher || f.targetDurationSec) continue;
             seen.add(f.url);
             const { url, mimeType, height, qualityLabel, bitrate, contentLength, audioQuality, audioChannels } = f;
@@ -64,31 +67,76 @@ const Media = (() => {
         }
       }
       return { title: details.title, owner: details.author, durationSec: Number(details.lengthSeconds),
-        status: details.isLive ? 'LIVE' : data.playabilityStatus?.status, formats };
+        canBuffer: !!player?.querySelector?.('video.html5-main-video')?.currentSrc.startsWith('blob:') &&
+          !!player.loadVideoById && !data.streamingData?.licenseInfos?.length,
+        status: details.isLive ? 'LIVE' : data.playabilityStatus?.status, formats, indirect };
     }
 
     const video = document.querySelectorAll('video')[index];
-    if (!video || (!id && (video.currentSrc || video.src) !== src)) throw new Error('视频已切换，请重新解析');
-    // Look only at the current player's React ancestors, never the preload queue.
-    let item;
-    for (let node = video; node && !item; node = node.parentElement) {
-      const key = Object.keys(node).find(k => k.startsWith('__reactFiber$'));
-      let fiber = node[key];
-      for (let i = 0; fiber && i < 32; i++, fiber = fiber.return) {
-        const props = fiber.memoizedProps;
-        const candidate = [props?.awemeInfo, props?.videoInfo, props?.item, props?.data, props]
-          .find(v => v?.video && (v.awemeId || v.aweme_id));
-        if (candidate) { item = candidate; break; }
-      }
-      if (key) break;
+    if (!video || (video.currentSrc || video.src) !== src) throw new Error('视频已切换，请重新解析');
+    // Only follow the current player's component chain. Never enumerate
+    // response payloads or lists of other feed items.
+    function itemsFrom(props) {
+      return [props?.xgplayerConfig?.awemeInfo, props?.awemeInfo, props?.originAwemeInfo,
+        props?.aweme, props?.videoInfo, props?.videoDetail,
+        props?.data?.awemeInfo, props?.data?.videoDetail, props?.item, props?.data, props]
+        .filter(value => value?.video && (value.awemeId || value.aweme_id));
     }
-    const itemId = String(item?.awemeId || item?.aweme_id || '');
-    if (id && itemId && itemId !== id) throw new Error('视频正在切换，请稍后重试');
+    const protectedMedia = x => x?.isDrm || x?.is_drm || x?.drmInfo || x?.drm_info;
+    const visited = new Set();
+    // The modal can mount an incomplete item before player data arrives.
+    // Only consult adjacent controls inside the same active feed card.
+    const card = video.closest?.('[data-e2e="feed-active-video"]');
+    const roots = [video];
+    if (id && card) roots.push(card.querySelector('[data-e2e="video-desc"]'), card.querySelector('[data-e2e="video-player-digg"]'));
+    let item, itemId = '', blocked = !!video.mediaKeys;
+    const sources = [];
+    function inspect(props) {
+      const candidates = itemsFrom(props);
+      for (const candidate of candidates) {
+        const key = String(candidate.awemeId || candidate.aweme_id);
+        if ((id && key !== id) || (itemId && itemId !== key)) continue;
+        itemId = key;
+        item ||= candidate;
+        const v = candidate.video;
+        blocked ||= !!protectedMedia(v);
+        if (blocked || sources.length) continue;
+        const rates = v.bitRateList || v.bit_rate;
+        sources.push(...direct(v));
+        if (Array.isArray(rates)) sources.push(...rates.slice(0, 32).flatMap(direct));
+        if (sources.length) item = candidate;
+      }
+      if (id && candidates.length && !item) throw new Error('视频正在切换，请稍后重试');
+    }
+    for (const root of roots) {
+      for (let node = root; node && !blocked && !sources.length; node = node.parentElement) {
+        const keys = Object.keys(node);
+        inspect(node[keys.find(k => k.startsWith('__reactProps$'))]);
+        let fiber = node[keys.find(k => k.startsWith('__reactFiber$'))];
+        while (!blocked && !sources.length && fiber && !visited.has(fiber) && visited.size < 120) {
+          visited.add(fiber);
+          inspect(fiber.memoizedProps);
+          fiber = fiber.return;
+        }
+      }
+    }
     const v = item?.video;
-    const urls = obj => Array.isArray(obj) ? obj : obj?.urlList || obj?.url_list || obj?.srcList || [];
-    const sources = [...urls(v?.playAddr || v?.play_addr), src, ...Array.from(video.querySelectorAll('source'), s => s.src)];
-    return { id: itemId, title: item?.desc, owner: item?.author?.nickname,
-      pic: urls(v?.cover)[0] || video.poster, durationSec: video.duration, sources };
+    // Web payloads use [{src}], older ones use {url_list:[...]}. Keep
+    // URLs intact and let the isolated script apply the host allowlist.
+    function urls(value, depth = 0) {
+      if (!value || depth > 4) return [];
+      if (typeof value === 'string') return [value.startsWith('//') ? 'https:' + value : value];
+      if (Array.isArray(value)) return value.slice(0, 32).flatMap(entry => urls(entry, depth + 1));
+      return urls(value.src || value.url || value.urlList || value.url_list || value.srcList, depth + 1);
+    }
+    function direct(x) {
+      if (!x || protectedMedia(x) || [x.format, x.videoFormat].some(f => /dash|hls/i.test(f))) return [];
+      return [x.playAddr, x.play_addr, x.playApi, x.playAddrH265].flatMap(value => urls(value));
+    }
+    sources.push(...urls(src), ...Array.from(video.querySelectorAll('source'), s => s.src));
+    return { id: itemId, title: item?.desc, owner: item?.author?.nickname, blocked,
+      pic: urls(v?.cover)[0] || urls(v?.coverUrlList)[0] || video.poster, durationSec: video.duration,
+      sources: blocked ? [] : [...new Set(sources)] };
   }
 
   function youtube(info, data) {
@@ -96,6 +144,7 @@ const Media = (() => {
     info.title = data.title || info.title;
     info.owner = data.owner;
     info.allowLocal = data.status === 'OK';
+    info.canBuffer = info.allowLocal && data.canBuffer;
     info.durationSec = data.durationSec;
     for (const f of info.allowLocal ? data.formats || [] : []) {
       const url = safeMedia('youtube', f.url);
@@ -126,8 +175,15 @@ const Media = (() => {
       LOADING: '播放器正在切换，请稍后重新解析。',
       ERROR: '当前视频不可播放。',
       UNPLAYABLE: '当前视频不可播放。'
-    })[data.status] || '当前网页没有可直接保存或合并的音视频地址。';
+    })[data.status] || formatsNotice(data, info);
     return info;
+  }
+
+  function formatsNotice(data, info) {
+    if (!info.videos.length && !info.audios.length && data.indirect) {
+      return '网页仅提供分段播放或受限制的地址，没有可直接保存的文件。';
+    }
+    return '网页没有可用的完整 MP4 或兼容的音画组合。';
   }
 
   // Keep the original single-file option even when a higher DASH quality exists.
@@ -146,7 +202,7 @@ const Media = (() => {
         streams.sort((a, b) => order.indexOf(a.codecKey) - order.indexOf(b.codecKey) || b.bandwidth - a.bandwidth);
         for (const video of streams) {
           if (files.some(f => f.quality === video.quality && (!youtube || f.audio))) continue;
-          files.push({ ...video, audio, size: video.size && audio.size ? video.size + audio.size : 0 });
+          files.push({ ...video, video, audio, size: video.size && audio.size ? video.size + audio.size : 0 });
         }
       }
     }

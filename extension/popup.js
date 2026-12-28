@@ -1,4 +1,4 @@
-const DEFAULTS = { buttonPosition: 'toolbar', singleClickMode: 'mp4', preferCodec: 'auto', showToast: true };
+const DEFAULTS = { singleClickMode: 'mp4', preferCodec: 'auto', showToast: true };
 const ids = Object.keys(DEFAULTS);
 
 function load() {

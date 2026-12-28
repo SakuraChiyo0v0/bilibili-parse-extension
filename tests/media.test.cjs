@@ -92,6 +92,58 @@ test('YouTube prefers a complete file, pairs MP4 with default AAC, excludes WebM
   assert.deepEqual(options('LIVE'), []);
 });
 
+function douyinPlayer(props, source = 'blob:https://www.douyin.com/test') {
+  const video = {
+    currentSrc: source, duration: 2436, querySelectorAll: () => [],
+    __reactFiber$test: {memoizedProps: props}
+  };
+  return require('node:vm').runInNewContext('('+Media.readPlayer.toString()+')("douyin","123",0,src)', {
+    src:source, document:{querySelectorAll:()=>[video]}
+  });
+}
+
+test('Douyin unwraps current video playAddr objects and alternate bitrate URLs', () => {
+  const base = 'https://v3-web.douyinvod.com/';
+  const info = douyinPlayer({awemeInfo:{awemeId:'123',video:{
+    playAddr:[{src:base+'current.mp4'},{src:base+'current.mp4'}],
+    cover:[{src:'https://example.douyinpic.com/cover.jpg'}],
+    bitRateList:[
+      {format:'dash',playAddr:[{src:base+'fragment'}]},
+      {format:'mp4',playApi:base+'backup.mp4'},
+      {play_addr:{url_list:[base+'alternate.mp4']}}
+    ]
+  }}});
+  assert.deepEqual(Array.from(info.sources).filter(x=>Media.safeMedia('douyin',x)),
+    [base+'current.mp4',base+'backup.mp4',base+'alternate.mp4']);
+  assert.equal(info.pic,'https://example.douyinpic.com/cover.jpg');
+});
+
+test('Douyin handles nested detail data and never selects preloaded or stale video items', () => {
+  const url = 'https://sample.douyinvod.com/direct.mp4';
+  const next = {aweme_id:'456',video:{playApi:url+'-next'}};
+  const data = {videoDetail:{aweme_id:'123',video:{playApi:url}},recommendations:[next]};
+  assert.ok(douyinPlayer({data}).sources.includes(url));
+  assert.ok(!douyinPlayer({data}).sources.includes(url+'-next'));
+  assert.throws(()=>douyinPlayer({awemeInfo:next}),/视频正在切换/);
+  assert.ok(!douyinPlayer({awemeInfo:{awemeId:'123',video:{playAddr:[{src:url}],isDrm:true}}}).sources.includes(url));
+});
+
+test('Douyin modal resolves the current player config and skips video-only representations', () => {
+  const base = 'https://v3-web.douyinvod.com/';
+  const item = {awemeId:'123',video:{}};
+  const active = { ...item, video:{bitRateList:[
+    {videoFormat:'dash',playAddr:[{src:base+'track'}]},
+    {videoFormat:'mp4',playAddr:[{src:base+'one'},{src:base+'two'}]}
+  ]}};
+  const props = {item, xgplayerConfig:{awemeInfo:active}, nextAwemeInfo:{...item,awemeId:'456'}};
+  assert.deepEqual(Array.from(douyinPlayer(props).sources).filter(u=>Media.safeMedia('douyin',u)),
+    [base+'one',base+'two']);
+  assert.ok(douyinPlayer({item,originAwemeInfo:active}).sources.includes(base+'one'));
+  assert.throws(()=>douyinPlayer({xgplayerConfig:{awemeInfo:{...active,awemeId:'456'}}}),/视频正在切换/);
+  item.video.isDrm = true;
+  assert.equal(douyinPlayer(props).sources.length,0);
+});
+
 test('live YouTube player governs playback and only admits matching unprotected direct formats', () => {
   const id = 'abc12345678';
   const url = 'https://sample.googlevideo.com/video';
