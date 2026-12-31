@@ -727,6 +727,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     const popup = await ctx.newPage();
     popup.setDefaultTimeout(4500);
     await popup.goto('chrome-extension://'+id+'/popup.html');
+    assert.equal(await popup.locator('#version').innerText(),'v'+require('../extension/manifest.json').version);
     assert.equal(await popup.locator('#buttonPosition').count(),0);
     await popup.locator('#singleClickMode').selectOption('page');
     await popup.locator('#saved').filter({hasText:'已保存'}).waitFor();

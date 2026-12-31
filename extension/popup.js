@@ -26,6 +26,7 @@ function save() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
   load();
   const current = document.getElementById('currentVideo');
   async function videoAction(type) {
