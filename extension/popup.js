@@ -25,6 +25,114 @@ function save() {
   });
 }
 
+async function setupUpdates() {
+  const byId = id => document.getElementById(id);
+  const check = byId('checkUpdate'), install = byId('installUpdate'), auto = byId('autoUpdate');
+  const helper = byId('updater'), native = byId('native');
+  const permission = { permissions: ['nativeMessaging'] };
+  const releases = 'https://github.com/SakuraChiyo0v0/bilibili-parse-extension/releases/';
+  let state, downloadEnabled = false, pending = false;
+
+  async function request(action, extra) {
+    const response = await chrome.runtime.sendMessage({ type: 'updates', action, ...extra });
+    if (!response?.ok) throw new Error(response?.error || '无法获取更新状态');
+    return response.data;
+  }
+
+  function message(text) {
+    byId('updateMessage').textContent = text;
+    byId('updates').hidden = !state?.available && !text;
+  }
+
+  function render(info, manual = false) {
+    state = info;
+    auto.checked = info.auto;
+    const tag = 'v' + info.available;
+    byId('availableUpdate').hidden = !info.available;
+    if (info.available) {
+      byId('nextVersion').textContent = '发现新版 ' + tag;
+      byId('releaseLink').href = releases + 'tag/' + tag;
+      byId('zipLink').href = releases + 'download/' + tag + '/bilibili-parse-extension-' + tag + '.zip';
+    }
+    install.textContent = info.installing ? '更新中…' : info.helper ? '立即更新' : '设置一键更新';
+    helper.textContent = info.helper ? '关闭一键更新' : '启用一键更新';
+    helper.setAttribute('aria-pressed', String(info.helper));
+    byId('updateHelp').hidden = info.helper;
+    native.textContent = downloadEnabled ? '关闭本机下载' : '启用本机下载';
+    native.setAttribute('aria-pressed', String(downloadEnabled));
+    check.title = info.checked ? '上次检查 ' + new Date(info.checked).toLocaleString() : '';
+    const notice = info.updated ? '更新成功，请刷新已打开的视频页' : '';
+    message(info.installing ? '正在校验并安装，请稍候' : notice || info.error ||
+      (manual && !info.available ? '当前已是最新版本' : ''));
+  }
+
+  function busy(value) {
+    pending = value;
+    check.disabled = auto.disabled = helper.disabled = native.disabled = install.disabled = value || !!state?.installing;
+  }
+
+  async function act(operation) {
+    if (pending) return;
+    busy(true);
+    try {
+      await operation();
+    } catch (error) {
+      if (state) auto.checked = state.auto;
+      message(error.message);
+    } finally {
+      busy(false);
+    }
+  }
+
+  // Both hosts use the same optional Chrome permission. Remember their opt-ins
+  // independently, including the download preference of users upgrading from 1.3.
+  async function toggleNative(update) {
+    const enable = !(update ? state.helper : downloadEnabled);
+    if (enable && !await chrome.permissions.request(permission)) throw new Error('未授予本机通信权限');
+    try {
+      if (update) {
+        await chrome.storage.local.set({ nativeDownload: downloadEnabled });
+        render(await request(enable ? 'enable' : 'disable'));
+        if (!state.error && !state.available) message(enable ? '一键更新已启用' : '一键更新已关闭');
+      } else {
+        await chrome.storage.local.set({ nativeDownload: enable });
+        downloadEnabled = enable;
+        render(state);
+      }
+    } finally {
+      if (!downloadEnabled && !state.helper) await chrome.permissions.remove(permission);
+    }
+  }
+
+  await act(async () => {
+    const flags = await chrome.storage.local.get('nativeDownload');
+    downloadEnabled = flags.nativeDownload !== false && await chrome.permissions.contains(permission);
+    render(await request('status'));
+    if (state.updated) await request('dismiss');
+  });
+  check.addEventListener('click', () => act(async () => {
+    message('正在检查更新…');
+    render(await request('check'), true);
+  }));
+  auto.addEventListener('change', () => act(async () => render(await request('auto', { value: auto.checked }))));
+  native.addEventListener('click', () => act(() => toggleNative(false)));
+  helper.addEventListener('click', () => act(() => toggleNative(true)));
+  install.addEventListener('click', () => act(async () => {
+    if (!state.helper) {
+      byId('updateSettings').open = true;
+      helper.focus();
+      return;
+    }
+    message('正在校验并安装，完成后将重载扩展…');
+    await request('install', { version: state.available });
+  }));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && (changes.release || changes.installError) && !pending) {
+      act(async () => render(await request('status')));
+    }
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
   load();
@@ -45,21 +153,6 @@ document.addEventListener('DOMContentLoaded', () => {
     else document.getElementById('saved').textContent = '请刷新视频页后再试';
   });
   document.getElementById('extensionId').textContent = chrome.runtime.id;
-  const native = document.getElementById('native');
-  const permission = { permissions: ['nativeMessaging'] };
-  function showNative(enabled) {
-    native.textContent = enabled ? '关闭本机下载' : '启用本机下载';
-    native.setAttribute('aria-pressed', String(enabled));
-  }
-  chrome.permissions.contains(permission).then(showNative);
-  native.addEventListener('click', async () => {
-    try {
-      if (native.getAttribute('aria-pressed') === 'true') await chrome.permissions.remove(permission);
-      else await chrome.permissions.request(permission);
-      showNative(await chrome.permissions.contains(permission));
-    } catch (err) {
-      document.getElementById('saved').textContent = err.message;
-    }
-  });
+  setupUpdates();
   for (const id of ids) document.getElementById(id).addEventListener('change', save);
 });

@@ -1136,6 +1136,10 @@
   // 操作栏无空位时，仍可从浏览器的扩展弹窗主动打开菜单。
   chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (msg?.type === 'hasActiveSave') {
+      respond(!!activeSave);
+      return;
+    }
     if (msg?.type === 'saveProgress') {
       if (activeSave && msg.token === activeSave.token) {
         const stage = { video: '本机下载视频轨', audio: '本机下载音轨', file: '本机下载',

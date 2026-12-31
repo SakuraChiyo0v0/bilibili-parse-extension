@@ -24,6 +24,42 @@
         font-size: 12px;
         font-weight: 400;
       }
+      header, .updateLine {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      #checkUpdate {
+        background: none;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        cursor: pointer;
+      }
+      #checkUpdate, #updates a { color: #086c98; }
+      #updates {
+        padding: 9px 10px;
+        margin: 0 0 12px;
+        line-height: 1.6;
+        background: #ecf7fc;
+        border-radius: 8px;
+      }
+      #updateMessage:empty { display: none; }
+      #updateMessage { overflow-wrap: anywhere; }
+      .updateLine { align-items: center; }
+      #installUpdate {
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 6px;
+        color: white;
+        background: #086c98;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled { opacity: .6; cursor: wait; }
+      #updateSettings label { margin: 0; font-weight: 400; }
+      #updateSettings p { margin: 8px 0; color: #61666d; }
       p.tip {
         margin: 0 0 12px;
         color: #61666d;
@@ -78,7 +114,7 @@
         border-radius: 8px;
         cursor: pointer;
       }
-      #native {
+      #native, #updater {
         background: #ecf7fc;
         color: #075f87;
         border: 0;
@@ -89,8 +125,22 @@
     </style>
   </head>
   <body>
-    <h1>视频解析助手 <small id="version"></small></h1>
+    <header>
+      <h1>视频解析助手 <small id="version"></small></h1>
+      <button type="button" id="checkUpdate">检查更新</button>
+    </header>
     <p class="tip">左键打开下载菜单，右键复制</p>
+    <section id="updates" hidden aria-label="版本更新">
+      <div id="availableUpdate" hidden>
+        <div class="updateLine">
+          <strong id="nextVersion"></strong>
+          <button type="button" id="installUpdate">立即更新</button>
+        </div>
+        <a id="releaseLink" target="_blank" rel="noopener noreferrer">更新说明</a>
+        · <a id="zipLink" target="_blank" rel="noopener noreferrer">下载 ZIP</a>
+      </div>
+      <div role="status" id="updateMessage"></div>
+    </section>
 
     <button id="currentVideo" type="button" hidden>打开当前视频的下载菜单</button>
 
@@ -116,6 +166,15 @@
       <label style="margin:0;font-weight:400" for="showToast">显示复制与下载提示</label>
     </div>
 
+    <details id="updateSettings">
+      <summary>更新设置</summary>
+      <div class="row">
+        <input type="checkbox" id="autoUpdate" checked />
+        <label for="autoUpdate">每 12 小时检查 GitHub 正式版</label>
+      </div>
+      <p id="updateHelp">Windows 需要 Python 3.10+。首次使用请在原安装目录运行 <code>native/setup-update.cmd</code>，再点下方按钮授权。更新后会重载扩展。</p>
+      <button id="updater" type="button" disabled>启用一键更新</button>
+    </details>
     <details>
       <summary>YouTube 本机下载（Windows 可选）</summary>
       <p>仅用于公开视频。运行配套目录里的 setup.cmd，粘贴下方扩展 ID，完成后在此授权。</p>

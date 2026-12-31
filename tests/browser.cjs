@@ -20,7 +20,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
 (async () => {
   const ctx = await chromium.launchPersistentContext('', {
     channel:'chrome', headless:true, ignoreDefaultArgs:['--disable-extensions'],
-    args:['--enable-unsafe-extension-debugging','--mute-audio'], locale:'zh-CN',
+    args:['--enable-unsafe-extension-debugging','--mute-audio','--host-resolver-rules=MAP api.github.com ~NOTFOUND'], locale:'zh-CN',
     acceptDownloads:true, downloadsPath:dir, viewport:{width:960,height:680}
   });
   try {
@@ -106,6 +106,18 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     const isExtension = w => w.url().startsWith('chrome-extension://' + id + '/');
     const worker = ctx.serviceWorkers().find(isExtension) ||
       await ctx.waitForEvent('serviceworker',{predicate:isExtension,timeout:5000});
+    await worker.evaluate(() => {
+      const fetchOriginal = self.fetch.bind(self);
+      self.fetch = async (url, opts) => {
+        if (!String(url).startsWith('https://api.github.com/')) return fetchOriginal(url, opts);
+        const tag = 'v999.0.1', name = 'bilibili-parse-extension-' + tag + '.zip';
+        return Response.json({ tag_name:tag, draft:false, prerelease:false, assets:[
+          { name, state:'uploaded', digest:'sha256:' + 'b'.repeat(64),
+            browser_download_url:'https://github.com/SakuraChiyo0v0/bilibili-parse-extension/releases/download/'+tag+'/'+name },
+          { name:'SHA256SUMS.txt', state:'uploaded' }
+        ] });
+      };
+    });
     const btn = p.locator('#bili-parse-btn');
     const menu = p.locator('#bili-parse-menu');
     const pick = menu.locator('select');
@@ -428,6 +440,10 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await worker.evaluate(()=>self.nativePayload),undefined);
     await nativeSave.click();
     await status.getByText(/本机下载中/).waitFor();
+    assert.equal(await worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+      return chrome.tabs.sendMessage(tab.id, {type:'hasActiveSave'}, {frameId:0});
+    }),true);
     assert.equal(await btn.getAttribute('data-transfer'),'waiting');
     assert.deepEqual(await worker.evaluate(()=>self.nativePayload),{id:'abc12345678',progress:true});
     await worker.evaluate(()=>self.report({type:'progress',stage:'video',bytes:350,total:1000}));
@@ -723,11 +739,29 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     }
     const wrongOrigin = await inExtension("chrome.runtime.sendMessage({type:'savePrepared',token:'test',ext:'mp4',url:'blob:https://www.youtube.com/'+crypto.randomUUID()})");
     assert.equal(wrongOrigin.ok,false);
+    const fromPage = await inExtension("chrome.runtime.sendMessage({type:'updates',action:'install',version:'999.0.1'})");
+    assert.equal(fromPage.ok,false);
+    assert.match(fromPage.error,/只允许从扩展弹窗/);
     await p.keyboard.press('Escape');
     const popup = await ctx.newPage();
     popup.setDefaultTimeout(4500);
     await popup.goto('chrome-extension://'+id+'/popup.html');
     assert.equal(await popup.locator('#version').innerText(),'v'+require('../extension/manifest.json').version);
+    await popup.locator('#checkUpdate').click();
+    await popup.locator('#nextVersion').filter({hasText:'v999.0.1'}).waitFor();
+    assert.equal(await worker.evaluate(()=>chrome.action.getBadgeText({})),'新');
+    assert.equal(await popup.locator('#installUpdate').innerText(),'设置一键更新');
+    assert.match(await popup.locator('#zipLink').getAttribute('href'),/\/v999\.0\.1\/bilibili-parse-extension-v999\.0\.1\.zip$/);
+    await popup.locator('#installUpdate').click();
+    await popup.locator('#updater').waitFor();
+    await popup.locator('#autoUpdate').uncheck();
+    await popup.locator('#autoUpdate:enabled').waitFor();
+    assert.equal(await worker.evaluate(async()=>!!await chrome.alarms.get('check-release')),false);
+    await popup.locator('#autoUpdate').check();
+    await popup.locator('#autoUpdate:enabled').waitFor();
+    assert.equal(await worker.evaluate(async()=>(await chrome.alarms.get('check-release')).periodInMinutes),720);
+    await popup.locator('body').screenshot({path:fixture('update.png')});
+    await popup.locator('#updateSettings summary').click();
     assert.equal(await popup.locator('#buttonPosition').count(),0);
     await popup.locator('#singleClickMode').selectOption('page');
     await popup.locator('#saved').filter({hasText:'已保存'}).waitFor();

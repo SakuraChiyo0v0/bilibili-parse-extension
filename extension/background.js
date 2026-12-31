@@ -1,4 +1,10 @@
-importScripts('media.js', 'segments.js');
+importScripts('media.js', 'segments.js', 'updates.js');
+Updates.start();
+
+async function localDownloadEnabled() {
+  const { nativeDownload = true } = await chrome.storage.local.get('nativeDownload');
+  return nativeDownload && await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+}
 // Progress is scoped to the initiating document and request. Never send a
 // media URL, download history or native command output back as progress.
 function notifyProgress(sender, token, progress) {
@@ -72,6 +78,12 @@ function ensureRemux(target) {
 }
 
 async function handle(msg, sender) {
+  if (msg?.type === 'updates') {
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) {
+      throw new Error('只允许从扩展弹窗管理更新');
+    }
+    return Updates.handle(msg);
+  }
   const page = new URL(sender.url);
   const site = ({ 'www.bilibili.com': 'bili', 'www.youtube.com': 'youtube', 'www.douyin.com': 'douyin' })[page.hostname];
   if (!site || !sender.tab || sender.frameId !== 0 || page.protocol !== 'https:') throw new Error('无效页面');
@@ -89,7 +101,7 @@ async function handle(msg, sender) {
     });
     if (!frame?.result) throw new Error('播放器正在切换，请稍后重试');
     if (site === 'youtube') {
-      frame.result.localEnabled = await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+      frame.result.localEnabled = await localDownloadEnabled();
     }
     return frame.result;
   }
@@ -119,7 +131,7 @@ async function handle(msg, sender) {
     return frame.result;
   }
   if (msg.type === 'localDownload' && site === 'youtube') {
-    if (!await chrome.permissions.contains({ permissions: ['nativeMessaging'] })) {
+    if (!await localDownloadEnabled()) {
       throw new Error('请先在扩展设置中启用本机下载');
     }
     let reply;

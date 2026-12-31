@@ -4,9 +4,21 @@ Chrome / Edge 的 Manifest V3 扩展，支持桌面网页版哔哩哔哩、YouTu
 
 ## 从旧版更新
 
-如果浏览器已经加载原项目的 extension 文件夹，在 chrome://extensions 或 edge://extensions 中找到原扩展，点刷新并确认新增权限，再刷新视频页面。保留原目录和扩展 ID 可以沿用之前的设置。
+从 1.3.2 或更早版本升级时，先把[最新正式版](https://github.com/SakuraChiyo0v0/bilibili-parse-extension/releases/latest)完整解压到原位置，保留原有的 `extension` 路径。使用 Git 的用户先在干净的 `main` 分支同步最新正式版。进入 `chrome://extensions` 或 `edge://extensions` 重新加载原扩展，再刷新视频页。点击扩展图标，标题旁会显示已加载的版本号。
 
 首次使用请先将整个压缩包解压到固定位置，开启浏览器扩展管理页的开发者模式，点击「加载已解压的扩展程序」，选择其中含有 manifest.json 的 extension 文件夹。不要同时加载两个版本。
+
+### 检查与安装更新
+
+默认每 12 小时检查一次 GitHub 正式版。有新版时，工具栏图标显示「新」，弹窗中可查看更新说明或下载 ZIP。点击「检查更新」可随时手动检查。可在「更新设置」关闭自动检查。检查时不会安装文件，也不会发送视频网址、浏览器 Cookie 或 GitHub 令牌。
+
+**Windows 一键更新**（可选，需要 Python 3.10+）
+
+1. 在当前加载的 `extension` 目录旁找到 `native`，运行 `setup-update.cmd`，选择 Chrome 或 Edge。助手会根据路径识别扩展 ID，只注册到当前 Windows 用户。无需安装 YouTube 本机下载组件。
+2. 保持浏览器扩展管理页的开发者模式开启。点击扩展图标，展开「更新设置」，点「启用一键更新」并同意本机通信权限。此后看到新版时点「立即更新」，助手会下载并核对正式包，成功后自动重载扩展。请刷新已打开的视频页。
+3. 解压版只替换 `extension`，并在旁边保留 `extension-backup-v旧版本号`。Git 版只在来源匹配、工作区干净时，将 `main` 快进到与正式包一致的标签。存在本地修改、申请新权限、校验失败或视频正在保存时，请按提示处理后重试或手动升级。
+
+助手按需启动，安装到 `%LOCALAPPDATA%\com.sakurachiyo.video_update`，不会自行更新本机程序。移动安装目录前，先关闭一键更新，在 `native` 目录运行 `.\setup-update.cmd --remove` 并选择浏览器，按提示移除助手文件。移动后重新注册即可。两项本机功能共用可选的浏览器通信权限，各自独立启用。
 
 ## 用法
 
@@ -49,7 +61,9 @@ B 站与 YouTube 网页自动合并支持兼容的单轨分片 MP4 视频（H.26
 
 ## 权限和验证
 
-扩展使用 storage 保存偏好，clipboardWrite 复制链接，downloads 向浏览器提交文件。scripting 用于读取 YouTube 和抖音当前播放器数据。点击「合并下载」时会临时监听当前 YouTube 播放器接收的原始媒体分段，结束时移除监听。主机授权限定为这两个网站和 B 站 API。nativeMessaging 为可选权限。没有远程解析服务器。
+扩展使用 storage 保存偏好和上次的版本检查结果，alarms 定时检查更新，clipboardWrite 复制链接，downloads 向浏览器提交文件。scripting 用于读取 YouTube 和抖音当前播放器数据。点击「合并下载」时会临时监听当前 YouTube 播放器接收的原始媒体分段，结束时移除监听。主机授权限定为这两个网站和 B 站 API。nativeMessaging 为可选权限。没有远程解析服务器。
+
+运行 `node --test tests/updates.test.cjs` 测试检查、提醒与安装条件，运行 `python -B tests/test_update.py` 验证解压版、Git 版以及更新失败后的恢复。测试使用临时目录和本地数据，不注册本机助手。
 
 在仓库根目录运行 `node --test tests/media.test.cjs` 验证地址过滤、画质选择、分流分类和文件名处理。安装了 Chrome、playwright-core、FFmpeg 和 FFprobe 时，可运行 `node tests/browser.cjs` 在隔离的 Chrome 中测试三站模拟页面、异常恢复和样片合并。可通过 `FFMPEG`、`FFPROBE` 环境变量指定可执行文件。测试输出写入忽略的 `work/ui-test/`，不会操作日常浏览器配置。浏览器测试后，可用安装了 yt-dlp 的 Python 执行 `python -B tests/native_progress.py`，验证本机组件从本地样片下载到进度回传的完整流程。真实网站的登录状态、播放器、CDN 响应和浏览器本机组件需单独验证。
 
