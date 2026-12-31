@@ -170,8 +170,10 @@
       <summary>更新设置</summary>
       <div class="row">
         <input type="checkbox" id="autoUpdate" checked />
-        <label for="autoUpdate">每 12 小时检查 GitHub 正式版</label>
+        <label for="autoUpdate">自动检查 GitHub 正式版</label>
       </div>
+      <p id="updateSchedule">每 12 小时检查一次。打开弹窗时，若距上次检查已满 1 小时，会在后台补查。</p>
+      <p id="lastCheck"></p>
       <p id="updateHelp">Windows 需要 Python 3.10+。首次使用请在原安装目录运行 <code>native/setup-update.cmd</code>，再点下方按钮授权。更新后会重载扩展。</p>
       <button id="updater" type="button" disabled>启用一键更新</button>
     </details>

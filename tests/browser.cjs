@@ -75,9 +75,12 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
           if (mp4Reply) return mp4Reply(r,json,param);
           return json({quality:64,durl:[{url:root+'direct.mp4',size:67108864}]});
         }
+        const backups = param('cid') === '2';
         return json({dash:{duration:320,
-          video:[{id:80,codecs:'avc1.6432',baseUrl:root+'v.m4s',bandwidth:4500000}],
-          audio:[{id:30280,codecs:'mp4a.40.2',baseUrl:root+'a.m4s',bandwidth:192000}]}});
+          video:[{id:80,codecs:'avc1.6432',bandwidth:4500000,...(backups
+            ? {baseUrl:'https://invalid.example/v.m4s',backupUrl:[root+'v.m4s']} : {baseUrl:root+'v.m4s'})}],
+          audio:[{id:30280,codecs:'mp4a.40.2',bandwidth:192000,...(backups
+            ? {backup_url:[root+'a.m4s']} : {baseUrl:root+'a.m4s'})}]}});
       }
       if (u.hostname === 'sample.douyinvod.com') {
         douyinRequests.push([u.pathname, r.request().headers().range]);
@@ -196,12 +199,13 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     invalid = false;
     await save.click();
     await status.getByText(/已保存/).waitFor();
-    const output = await p.evaluate(async () => {
+    const readSavedFile = () => p.evaluate(async () => {
       const file = await (await (await navigator.storage.getDirectory()).getFileHandle('test.mp4')).getFile();
       return Array.from(new Uint8Array(await file.arrayBuffer()));
-    });
+    }).then(bytes=>Buffer.from(bytes));
+    const output = await readSavedFile();
     const file = fixture('merged.mp4');
-    fs.writeFileSync(file, Buffer.from(output));
+    fs.writeFileSync(file, output);
     const probe = JSON.parse(execFileSync(ffprobe,['-v','error','-show_entries','stream=codec_name,duration','-of','json',file]));
     assert.deepEqual(probe.streams.map(s=>s.codec_name),['h264','aac']);
     for (const s of probe.streams) assert.ok(Math.abs(+s.duration - 5) < 0.1);
@@ -221,11 +225,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await status.getByText(/已保存/).waitFor();
-    const direct = await p.evaluate(async () => {
-      const file = await (await (await navigator.storage.getDirectory()).getFileHandle('test.mp4')).getFile();
-      return Array.from(new Uint8Array(await file.arrayBuffer()));
-    });
-    assert.deepEqual(Buffer.from(direct),Buffer.from(output));
+    assert.deepEqual(await readSavedFile(),output);
     delay = false;
     await menu.getByText('更多操作').click();
     await shot('streams');
@@ -243,10 +243,19 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await btn.count(),1);
     assert.equal(await p.locator('#bili-parse-btn + .video-toolbar-right').count(),1);
     assert.ok(await status.isHidden());
+    // Part 2 has only safe backup URLs. Copy and merge the same two tracks.
+    await pick.selectOption('0');
+    assert.match(await menu.locator('.bpm-hint').innerText(),/音画合并/);
     await save.click();
     await status.getByText(/已保存/).waitFor();
-    await p.keyboard.press('Escape');
+    assert.deepEqual(await readSavedFile(),output);
     await inExtension('navigator.clipboard.writeText = async value => {globalThis.testCopy = value}; true');
+    await menu.getByText('更多操作').click();
+    await menu.getByTitle('复制视频流直链').click();
+    assert.equal(await inExtension('globalThis.testCopy'),root+'v.m4s');
+    await menu.getByTitle('复制音频流直链').click();
+    assert.equal(await inExtension('globalThis.testCopy'),root+'a.m4s');
+    await p.keyboard.press('Escape');
     await btn.click({button:'right'});
     await p.locator('#bili-parse-toast.is-show').waitFor();
     assert.equal(await inExtension('globalThis.testCopy'),root+'direct.mp4');
@@ -743,19 +752,30 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(fromPage.ok,false);
     assert.match(fromPage.error,/只允许从扩展弹窗/);
     await p.keyboard.press('Escape');
+    // No periodic check is due for hours. Opening the popup should surface
+    // a new release without clicking the manual check button.
+    await worker.evaluate(async()=>{
+      await chrome.storage.local.set({release:{version:chrome.runtime.getManifest().version,
+        checked:Date.now()-3601000,digest:'a'.repeat(64)}});
+      await chrome.action.setBadgeText({text:''});
+      await chrome.alarms.create('check-release',{delayInMinutes:660,periodInMinutes:720});
+    });
     const popup = await ctx.newPage();
     popup.setDefaultTimeout(4500);
     await popup.goto('chrome-extension://'+id+'/popup.html');
     assert.equal(await popup.locator('#version').innerText(),'v'+require('../extension/manifest.json').version);
-    await popup.locator('#checkUpdate').click();
     await popup.locator('#nextVersion').filter({hasText:'v999.0.1'}).waitFor();
     assert.equal(await worker.evaluate(()=>chrome.action.getBadgeText({})),'新');
     assert.equal(await popup.locator('#installUpdate').innerText(),'设置一键更新');
     assert.match(await popup.locator('#zipLink').getAttribute('href'),/\/v999\.0\.1\/bilibili-parse-extension-v999\.0\.1\.zip$/);
     await popup.locator('#installUpdate').click();
     await popup.locator('#updater').waitFor();
+    assert.match(await popup.locator('#lastCheck').innerText(),/上次检查.*发现新版/);
+    await popup.locator('#checkUpdate').click();
+    await popup.locator('#checkUpdate:enabled').waitFor();
     await popup.locator('#autoUpdate').uncheck();
     await popup.locator('#autoUpdate:enabled').waitFor();
+    assert.ok(await popup.locator('#updateSchedule').isHidden());
     assert.equal(await worker.evaluate(async()=>!!await chrome.alarms.get('check-release')),false);
     await popup.locator('#autoUpdate').check();
     await popup.locator('#autoUpdate:enabled').waitFor();
@@ -777,6 +797,14 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await btn.locator('svg').first().click({modifiers:['Shift']});
     await pick.waitFor();
     assert.ok(await status.isHidden());
+    // Chrome leaves the old page UI behind when the extension is reloaded.
+    const stopped = worker.waitForEvent('close',{timeout:5000});
+    await worker.evaluate(()=>{setTimeout(()=>chrome.runtime.reload(),100)});
+    await stopped;
+    await menu.getByText('重新解析').click();
+    await p.locator('#bili-parse-toast.is-show').filter({hasText:'请刷新视频页'}).waitFor();
+    await btn.click();
+    assert.equal(await menu.count(),0);
     console.log('Chrome UI, retry, cancellation, recovery, merged MP4, navigation, 3 sites and settings passed');
   } finally { await ctx.close(); }
 })().catch(err=>{console.error(err);process.exitCode=1});

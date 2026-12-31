@@ -90,21 +90,25 @@ const Updates = (() => {
   async function status() {
     const { autoUpdate, release, updatedTo, installError } =
       await store.get(['autoUpdate', 'release', 'updatedTo', 'installError']);
+    const available = newer(release?.version) ? release.version : '';
     return {
-      auto: autoUpdate !== false, helper: await enabled(), installing,
-      available: newer(release?.version) ? release.version : '',
-      checked: release?.checked || 0, error: installError || release?.error || '', updated: updatedTo === current
+      auto: autoUpdate !== false, helper: await enabled(), installing, available,
+      checked: release?.checked || 0, failed: !!release?.error,
+      error: (available && installError) || release?.error || '', updated: updatedTo === current
     };
+  }
+
+  // A single repeating alarm survives an interrupted check. Bringing it
+  // forward also works if the user closes the popup before the request starts.
+  function arm(next) {
+    return chrome.alarms.create(alarm, { when: Math.max(Date.now() + 1000, next), periodInMinutes: 720 });
   }
 
   async function schedule() {
     const { autoUpdate, release } = await store.get(['autoUpdate', 'release']);
     await showBadge(release);
     if (autoUpdate === false) return chrome.alarms.clear(alarm);
-    const next = (release?.checked || 0) + (release?.error ? hour : 12 * hour);
-    // Recreate a missing alarm on browser startup. The repeating interval also
-    // recovers if a check is interrupted before it can schedule the next one.
-    await chrome.alarms.create(alarm, { when: Math.max(Date.now() + 1000, next), periodInMinutes: 720 });
+    await arm((release?.checked || 0) + (release?.error ? hour : 12 * hour));
   }
 
   async function check(manual) {
@@ -116,7 +120,9 @@ const Updates = (() => {
     } catch (error) {
       info = { ...release, error: error.message };
     }
-    await store.set({ release: { ...info, checked: Date.now() } });
+    const changes = { release: { ...info, checked: Date.now() } };
+    if (info.version !== release?.version) changes.installError = '';
+    await store.set(changes);
     await schedule();
   }
 
@@ -160,6 +166,11 @@ const Updates = (() => {
 
   async function handle(msg) {
     switch (msg.action) {
+      case 'open': {
+        const info = await status();
+        if (info.auto && !info.installing && !checking && Date.now() - info.checked >= hour) await arm(0);
+        return info;
+      }
       case 'status': break;
       case 'check':
         await store.remove('installError');
@@ -191,7 +202,7 @@ const Updates = (() => {
     chrome.runtime.onStartup.addListener(schedule);
     chrome.runtime.onInstalled.addListener(schedule);
     chrome.alarms.onAlarm.addListener(a => {
-      if (a.name === alarm) refresh(false);
+      if (a.name === alarm) return refresh(false);
     });
     chrome.permissions.onRemoved.addListener(p => {
       if (p.permissions?.includes('nativeMessaging')) store.set({ nativeUpdate: false, nativeDownload: false });

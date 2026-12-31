@@ -101,6 +101,61 @@ test('concurrent checks share one request, errors retain the badge and opt-out c
   assert.ok(f.alarm);
 });
 
+test('opening the popup brings a stale check forward without blocking, polling or installing',async()=>{
+  const f=fixture(), hour=3600000;
+  f.info=metadata('1.9.9');
+  await f.call('check');
+  const next=f.alarm.when;
+  await f.call('open');
+  assert.equal(f.alarm.when,next);
+  f.store.release.checked-=hour;
+  f.info=metadata('1.10.0');
+  await f.events.startup();
+  assert.ok(f.alarm.when>Date.now()+10*hour);
+  assert.equal((await f.call('open')).available,'');
+  assert.ok(f.alarm.when<=Date.now()+1000);
+  assert.equal(f.checks,1);
+  await f.events.alarm({name:'check-release'});
+  assert.equal(f.badge,'新');
+  assert.equal((await f.call('open')).available,'1.10.0');
+  assert.ok(f.alarm.when>Date.now()+11*hour);
+  assert.equal(f.checks,2);
+  assert.deepEqual(f.ports,[]);
+  assert.equal(f.reloads,0);
+});
+
+test('popup checks respect opt-out and the one-hour retry after a failed attempt',async()=>{
+  const f=fixture();
+  await f.call('auto',{value:false});
+  await f.call('open');
+  assert.equal(f.alarm,undefined);
+  assert.equal(f.checks,0);
+  await f.call('auto',{value:true});
+  f.failure=429;
+  await f.events.alarm({name:'check-release'});
+  const info=await f.call('open');
+  assert.equal(info.failed,true);
+  assert.match(info.error,/限流/);
+  assert.ok(f.alarm.when>Date.now()+3500000);
+  assert.equal(f.checks,1);
+});
+
+test('an old installation error cannot mask a different release or a successful update',async()=>{
+  const f=fixture();
+  await f.call('check');
+  f.store.installError='上次安装失败';
+  await f.events.alarm({name:'check-release'});
+  assert.equal((await f.call('status')).error,'上次安装失败');
+  f.info=metadata('1.10.1');
+  await f.events.alarm({name:'check-release'});
+  assert.equal((await f.call('status')).error,'');
+  f.store.release.version=f.store.updatedTo='1.9.9';
+  f.store.installError='上次安装失败';
+  const info=await f.call('open');
+  assert.equal(info.error,'');
+  assert.equal(info.updated,true);
+});
+
 test('API fallback reads checksums only, installing requires opt-in, exact release and idle tabs',async()=>{
   const f=fixture();
   const install=()=>f.call('install',{version:'1.10.0'});

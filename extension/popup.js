@@ -47,6 +47,7 @@ async function setupUpdates() {
   function render(info, manual = false) {
     state = info;
     auto.checked = info.auto;
+    byId('updateSchedule').hidden = !info.auto;
     const tag = 'v' + info.available;
     byId('availableUpdate').hidden = !info.available;
     if (info.available) {
@@ -60,7 +61,9 @@ async function setupUpdates() {
     byId('updateHelp').hidden = info.helper;
     native.textContent = downloadEnabled ? '关闭本机下载' : '启用本机下载';
     native.setAttribute('aria-pressed', String(downloadEnabled));
-    check.title = info.checked ? '上次检查 ' + new Date(info.checked).toLocaleString() : '';
+    const result = info.failed ? '检查失败' : info.available ? '发现新版' : '已是最新';
+    check.title = info.checked ? '上次检查 ' + new Date(info.checked).toLocaleString() + ' · ' + result : '尚未检查';
+    byId('lastCheck').textContent = check.title;
     const notice = info.updated ? '更新成功，请刷新已打开的视频页' : '';
     message(info.installing ? '正在校验并安装，请稍候' : notice || info.error ||
       (manual && !info.available ? '当前已是最新版本' : ''));
@@ -107,7 +110,7 @@ async function setupUpdates() {
   await act(async () => {
     const flags = await chrome.storage.local.get('nativeDownload');
     downloadEnabled = flags.nativeDownload !== false && await chrome.permissions.contains(permission);
-    render(await request('status'));
+    render(await request('open'));
     if (state.updated) await request('dismiss');
   });
   check.addEventListener('click', () => act(async () => {

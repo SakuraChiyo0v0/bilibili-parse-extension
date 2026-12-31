@@ -303,9 +303,8 @@
         codecKey: codecKey(v.codecs),
         bandwidth: v.bandwidth,
         size: v.bandwidth && dur ? (v.bandwidth * dur) / 8 : 0,
-        url: v.baseUrl || v.base_url,
-        backups: v.backupUrl || v.backup_url || []
-      }));
+        ...Media.biliSources(v)
+      })).filter(v => v.url);
       info.audios = (dash.audio || []).map((a) => ({
         quality: a.id,
         name: audioName(a.id),
@@ -313,8 +312,7 @@
         codec: codecLabel(a.codecs),
         bandwidth: a.bandwidth,
         size: a.bandwidth && dur ? (a.bandwidth * dur) / 8 : 0,
-        url: a.baseUrl || a.base_url,
-        backups: a.backupUrl || a.backup_url || []
+        ...Media.biliSources(a)
       }));
       const hi = dash.flac?.audio || (Array.isArray(dash.dolby?.audio) ? dash.dolby.audio[0] : dash.dolby?.audio);
       if (hi) {
@@ -325,10 +323,10 @@
           codec: codecLabel(hi.codecs),
           bandwidth: hi.bandwidth,
           size: hi.bandwidth && dur ? (hi.bandwidth * dur) / 8 : 0,
-          url: hi.baseUrl || hi.base_url,
-          backups: hi.backupUrl || hi.backup_url || []
+          ...Media.biliSources(hi)
         });
       }
+      info.audios = info.audios.filter(a => a.url);
 
       if (mp4) {
         info.mp4 = { ...mp4, name: QUALITY_NAME[mp4.quality] || '完整视频' };
@@ -444,13 +442,21 @@
     if (m && restoreFocus) btn?.focus({ preventScroll: true });
   }
 
+  // Chrome can leave old buttons on open pages after the extension reloads.
+  function canInteract() {
+    if (chrome.runtime?.id) return currentKey() === lastKey;
+    closeMenu();
+    toast('扩展已重载，请刷新视频页后再试', true);
+    return false;
+  }
+
   // 行内小按钮：用于同一清晰度下的多种编码、多种音频码率，避免铺成长列表
   function chip(label, title, onClick) {
     const c = el('button', { type: 'button', class: 'bpm-chip', text: label });
     if (title) c.title = title;
     c.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (e.isTrusted && currentKey() === lastKey) onClick();
+      if (e.isTrusted && canInteract()) onClick();
     });
     return c;
   }
@@ -1105,7 +1111,7 @@
         if (!e.isTrusted || e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        if (e.detail > 1 || currentKey() !== lastKey) return;
+        if (e.detail > 1 || !canInteract()) return;
         if (menuOpen) return closeMenu(true);
         if (!activeSave) lastSave = null;
         openMenu(btn);
@@ -1114,7 +1120,7 @@
         if (!e.isTrusted) return;
         e.preventDefault();
         e.stopPropagation();
-        if (currentKey() === lastKey) handleCopy(btn);
+        if (canInteract()) handleCopy(btn);
       });
     }
     const { parent, before, compact, rail, ogv, hidden } = slot;

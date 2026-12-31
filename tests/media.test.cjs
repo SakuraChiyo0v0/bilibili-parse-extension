@@ -74,6 +74,19 @@ test('Bilibili accepts a single complete file, promotes only safe backups and sk
   assert.equal((await bili([ok({})], ok(direct))).calls.length, 1);
 });
 
+test('Bilibili DASH promotes safe backups before copying or choosing tracks to merge', () => {
+  const video = Media.biliSources({
+    baseUrl:'https://invalid.example/v.m4s', backupUrl:['http://sample.bilivideo.com/v.m4s',biliRoot+'v.m4s'],
+    backup_url:[biliRoot+'v.m4s?range=0-10',biliRoot+'v2.m4s']
+  });
+  assert.deepEqual(video, {url:biliRoot+'v.m4s',backups:[biliRoot+'v2.m4s']});
+  const audio = Media.biliSources({base_url:'',backup_url:biliRoot+'a.m4s'});
+  assert.deepEqual(audio, {url:biliRoot+'a.m4s',backups:[]});
+  const info = {kind:'ugc',videos:[{...video,quality:80,codecKey:'avc'}],audios:[{...audio,codecs:'mp4a.40.2'}]};
+  assert.equal(Media.completeFiles(info,'auto')[0].audio.url,audio.url);
+  assert.equal(Media.biliSources({baseUrl:'https://invalid.example/only'}).url,undefined);
+});
+
 test('Bilibili retries at 720P then uses the other HTML5 format, preserving the actual quality', async () => {
   const exact = await bili([new DOMException('timeout', 'TimeoutError'), ok(direct)]);
   assert.equal(exact.calls.length, 2);

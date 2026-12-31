@@ -26,19 +26,27 @@ const Media = (() => {
     }
   }
 
+  // Choose a usable primary before the menu, clipboard and merge logic see a
+  // track. Bilibili uses both naming conventions, even in a single response.
+  function biliSources(file, complete = false) {
+    const candidates = complete ? [file.url, file.backup_url, file.backupUrl]
+      : [file.baseUrl, file.base_url, file.backupUrl, file.backup_url];
+    const urls = new Set();
+    for (const value of candidates.flat()) {
+      const url = safeMedia('bili', value);
+      if (url && !(complete && /\.(?:flv|m4s|m4a|mp3)$/i.test(new URL(url).pathname))) urls.add(url);
+    }
+    const [url, ...backups] = urls;
+    return { url, backups };
+  }
+
   function biliMp4(data) {
     // The first segment of a multi-part durl is not a complete video.
     if (!Array.isArray(data?.durl) || data.durl.length !== 1 || /flv/i.test(data.format)) return;
     const file = data.durl[0];
     if (!file) return;
-    const candidates = [file.url, file.backup_url, file.backupUrl].flat();
-    const urls = new Set();
-    for (const value of candidates) {
-      const url = safeMedia('bili', value);
-      if (url && !/\.(?:flv|m4s|m4a|mp3)$/i.test(new URL(url).pathname)) urls.add(url);
-    }
-    const [url, ...backups] = urls;
-    if (url) return { quality: data.quality, size: file.size || 0, url, backups };
+    const source = biliSources(file, true);
+    if (source.url) return { quality: data.quality, size: file.size || 0, ...source };
   }
 
   async function biliPlayback(get) {
@@ -262,6 +270,6 @@ const Media = (() => {
     return files.sort((a, b) => (youtube && Number(!!a.audio) - Number(!!b.audio)) || b.quality - a.quality);
   }
 
-  return { youtubeId, safeMedia, biliPlayback, filename, readPlayer, youtube, completeFiles };
+  return { youtubeId, safeMedia, biliSources, biliPlayback, filename, readPlayer, youtube, completeFiles };
 })();
 if (typeof module !== 'undefined') module.exports = Media;
