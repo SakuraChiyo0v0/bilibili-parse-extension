@@ -1,0 +1,73 @@
+name: 测试与发布
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅验证，不写回版本或发布
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main-${{ inputs.dry_run || false }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: 检查版本、打包范围和已有发布
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/release.py
+      - name: 测试发版规则和媒体解析
+        run: |
+          python3 -B tests/test_release.py
+          node --test tests/media.test.cjs
+      - name: 安装浏览器测试和本机组件测试依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk python3-venv
+          npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund --no-package-lock playwright-core@1.62.1
+          python3 -m venv "$RUNNER_TEMP/native"
+          "$RUNNER_TEMP/native/bin/python" -m pip install yt-dlp==2026.12.12
+      - name: 用隔离的 Chrome 和本地样片验证下载与进度
+        run: |
+          NODE_PATH="$RUNNER_TEMP/ui/node_modules" node tests/browser.cjs
+          "$RUNNER_TEMP/native/bin/python" -B tests/native_progress.py
+
+  publish:
+    needs: test
+    if: needs.test.outputs.tag != '' && (github.event_name == 'push' || !inputs.dry_run)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: 写回版本、打标签、发布并回下载校验
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TAG: ${{ needs.test.outputs.tag }}
+          TZ: Asia/Shanghai
+        run: python3 -B .github/scripts/release.py --publish

@@ -52,3 +52,13 @@ B 站与 YouTube 网页自动合并支持兼容的单轨分片 MP4 视频（H.26
 扩展使用 storage 保存偏好，clipboardWrite 复制链接，downloads 向浏览器提交文件。scripting 用于读取 YouTube 和抖音当前播放器数据。点击「合并下载」时会临时监听当前 YouTube 播放器接收的原始媒体分段，结束时移除监听。主机授权限定为这两个网站和 B 站 API。nativeMessaging 为可选权限。没有远程解析服务器。
 
 在仓库根目录运行 `node --test tests/media.test.cjs` 验证地址过滤、画质选择、分流分类和文件名处理。安装了 Chrome、playwright-core、FFmpeg 和 FFprobe 时，可运行 `node tests/browser.cjs` 在隔离的 Chrome 中测试三站模拟页面、异常恢复和样片合并。可通过 `FFMPEG`、`FFPROBE` 环境变量指定可执行文件。测试输出写入忽略的 `work/ui-test/`，不会操作日常浏览器配置。浏览器测试后，可用安装了 yt-dlp 的 Python 执行 `python -B tests/native_progress.py`，验证本机组件从本地样片下载到进度回传的完整流程。真实网站的登录状态、播放器、CDN 响应和浏览器本机组件需单独验证。
+
+## 自动发版
+
+推送到 `main` 后，[测试与发布](https://github.com/SakuraChiyo0v0/bilibili-parse-extension/actions/workflows/release.yml) 会运行上述测试，并将 `extension/` 和 `native/` 与上一个正式版比较。只改文档、测试或工作流时不发新版。
+
+- 如果插件有变化且 `extension/manifest.json` 版本没变，工作流会自动将补丁号加一（如 `1.3.1` → `1.3.2`），把版本提交和标签一起推送。下次开发前先运行 `git pull --ff-only` 同步回写的提交。
+- 需要指定版本时，随代码提交更高的三段版本号（如 `1.4.0`），工作流会直接使用。版本倒退、补丁号溢出或标签冲突时会停止发布。
+- 测试通过后，工作流从标签对应的提交打包 `README.md`、`extension/` 和 `native/`，核验 ZIP 和 `SHA256SUMS.txt` 后公开正式版，再下载附件复核。
+
+在 Actions 的「测试与发布」中选择 `main` 手动运行，默认只验证。若写回成功但上传中断，取消勾选「仅验证」再运行，工作流会核对原标签并补齐草稿中缺失的附件。可用 Python 3.11+ 运行 `python -B tests/test_release.py`，在临时 Git 仓库中离线测试发版流程。
