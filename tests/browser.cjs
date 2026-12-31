@@ -48,6 +48,8 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     };
     const root = 'https://sample.bilivideo.com/';
     let fail = true, delay = false, invalid = false;
+    let mp4Reply;
+    const mp4Requests = [];
     let rejectDirect = false;
     const youtubeRequests = [];
     const douyinRequests = [];
@@ -65,7 +67,14 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
         if (fail) return r.fulfill({headers,json:{code:-1,message:'暂时无法获取视频信息'}});
         if (u.pathname.endsWith('/view')) return json({title:'城市漫游｜沿着海岸线，去看冬天的日落',owner:{name:'旅行手记'},
           bvid:'BV1234567890',pic:'https://sample.bilibili.com/a.jpg',pages:[{cid:1,part:'海边散步'},{cid:2,part:'第二段'}]});
-        if (u.searchParams.get('fnval') === '1') return json({quality:64,durl:[{url:root+'direct.mp4',size:67108864}]});
+        if (u.pathname.endsWith('/season')) return r.fulfill({headers,json:{code:0,result:{
+          season_title:'测试剧集',episodes:[{id:42,cid:3,long_title:'第三集'}]}}});
+        const param = name => u.searchParams.get(name);
+        if (param('fnval') !== '4048') {
+          mp4Requests.push([param('cid') || param('ep_id'),param('qn'),param('fnval')]);
+          if (mp4Reply) return mp4Reply(r,json,param);
+          return json({quality:64,durl:[{url:root+'direct.mp4',size:67108864}]});
+        }
         return json({dash:{duration:320,
           video:[{id:80,codecs:'avc1.6432',baseUrl:root+'v.m4s',bandwidth:4500000}],
           audio:[{id:30280,codecs:'mp4a.40.2',baseUrl:root+'a.m4s',bandwidth:192000}]}});
@@ -231,6 +240,64 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await inExtension('globalThis.testCopy'),root+'direct.mp4');
     assert.equal(await menu.count(),0);
     await p.setViewportSize({width:960,height:680});
+    // Reparse part 2. The first two replies lack a file and only the last backup is safe.
+    assert.deepEqual(mp4Requests.filter(q=>q[0]==='2'),[['2','127','1']]);
+    mp4Requests.length = 0;
+    mp4Reply = (r,json,param) => param('fnval') === '0'
+      ? json({quality:64,durl:[{url:root+'v.m4s',backup_url:['https://invalid.example/x',root+'backup.mp4']}]})
+      : json({durl:[]});
+    await btn.click();
+    await menu.getByText('重新解析').click();
+    await pick.waitFor();
+    assert.deepEqual(mp4Requests.splice(0),[['2','127','1'],['2','64','1'],['2','64','0']]);
+    await pick.selectOption('1');
+    await menu.getByText('复制直链',{exact:true}).click();
+    assert.equal(await inExtension('globalThis.testCopy'),root+'backup.mp4');
+    // Denied MP4 requests leave the merge option usable and must not trigger retries.
+    mp4Reply = r => r.fulfill({status:403,headers,json:{}});
+    await menu.getByText('重新解析').click();
+    await menu.getByText(/无法获取 MP4 直链.*HTTP 403/).waitFor();
+    assert.deepEqual(mp4Requests.splice(0),[['2','127','1']]);
+    assert.match(await menu.locator('.bpm-files').innerText(),/1080P[\s\S]*音画合并/);
+    assert.ok(await menu.getByText('复制直链',{exact:true}).isHidden());
+    await shot('bili-direct-error');
+    await p.keyboard.press('Escape');
+    await btn.click({button:'right'});
+    await p.locator('#bili-parse-toast').filter({hasText:/直链解析失败.*HTTP 403/}).waitFor();
+    assert.equal(await inExtension('globalThis.testCopy'),'https://www.bilibili.com/video/BV1234567890?p=2');
+    mp4Reply = (r,json) => json({durl:[]});
+    await btn.click({button:'right'});
+    await p.locator('#bili-parse-toast').filter({hasText:'无完整 MP4 直链'}).waitFor();
+    // Switch parts while the first 720P retry is pending. Do not issue the next stale request.
+    mp4Requests.length = 0;
+    const pending = p.waitForRequest(req=>new URL(req.url()).searchParams.get('qn')==='64');
+    const release = Promise.withResolvers();
+    mp4Reply = async (r,json,param) => {
+      if (param('cid') === '1') return json({quality:64,durl:[{url:root+'direct.mp4'}]});
+      if (param('qn') === '64') await release.promise;
+      return json({durl:[]});
+    };
+    await btn.click();
+    await pending;
+    await p.evaluate(()=>{
+      history.replaceState({},'', '?p=1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await menu.waitFor({state:'detached'});
+    release.resolve();
+    await btn.click();
+    await menu.getByText(/海边散步/).waitFor();
+    await pick.waitFor();
+    assert.deepEqual(mp4Requests.splice(0),[['2','127','1'],['2','64','1'],['1','127','1']]);
+    // Episode lookups use result instead of data and retain ep_id on fallback.
+    mp4Reply = (r,json,param) => param('qn') === '127' ? json({durl:[]})
+      : r.fulfill({headers,json:{code:0,result:{quality:64,durl:[{url:root+'episode.mp4'}]}}});
+    await p.goto('https://www.bilibili.com/bangumi/play/ep42');
+    await btn.click();
+    await pick.waitFor();
+    assert.deepEqual(mp4Requests.splice(0),[['42','127','1'],['42','64','1']]);
+    assert.match(await pick.locator('option').last().innerText(),/720P.*MP4/);
+    mp4Reply = null;
     const downloads = () => worker.evaluate(async () => (await chrome.downloads.search({
       state:'complete',orderBy:['-startTime']
     })).map(f=>f.filename));

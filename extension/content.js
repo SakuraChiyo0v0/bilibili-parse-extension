@@ -130,16 +130,19 @@
   }
 
   // ---------- 网络 ----------
-  async function biliGet(url) {
+  async function biliGet(url, timeout = 12000) {
+    const deadline = Date.now() + timeout;
     try {
-      const res = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json' } });
+      const res = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(timeout), headers: { Accept: 'application/json' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return await res.json();
     } catch (err) {
       if (err.name !== 'TypeError') throw err;
       // 页面来源导致 CORS 被拒时，交给后台服务进程请求
-      const viaBg = await chrome.runtime.sendMessage({ type: 'biliFetch', url }).catch(() => null);
+      const viaBg = await chrome.runtime.sendMessage({ type: 'biliFetch', url, deadline }).catch(() => null);
       if (viaBg && viaBg.ok) return viaBg.data;
+      if (viaBg?.error && /^HTTP \d{3}$/.test(viaBg.error)) throw new Error(viaBg.error);
+      if (Date.now() >= deadline) throw new DOMException('请求超时', 'TimeoutError');
       throw err;
     }
   }
@@ -262,8 +265,6 @@
         info.pic = (view.data.pic || '').replace(/^http:/, 'https:');
         info.owner = view.data.owner ? view.data.owner.name : '';
         info.duration = view.data.duration;
-        info.playUrl = `https://api.bilibili.com/x/player/playurl?bvid=${info.bvid}&cid=${info.cid}&qn=127&fnval=4048&fourk=1`;
-        info.mp4Url = `https://api.bilibili.com/x/player/playurl?bvid=${info.bvid}&cid=${info.cid}&qn=127&fnval=1&platform=html5&high_quality=1`;
       } else {
         if (!loc.epId) throw new Error('请先进入具体的某一集（ep 页面）');
         const season = await biliGet(`https://api.bilibili.com/pgc/view/web/season?ep_id=${loc.epId}`);
@@ -278,16 +279,19 @@
         info.pic = (ep.cover || season.result.cover || '').replace(/^http:/, 'https:');
         info.title = (season.result.season_title || '') + (ep.long_title ? ` - ${ep.long_title}` : '');
         info.owner = (season.result.actors || '').slice(0, 40);
-        info.playUrl = `https://api.bilibili.com/pgc/player/web/playurl?ep_id=${loc.epId}&qn=127&fnval=4048&fourk=1`;
-        info.mp4Url = `https://api.bilibili.com/pgc/player/web/playurl?ep_id=${loc.epId}&qn=127&fnval=1&platform=html5&high_quality=1`;
       }
 
-      // DASH 流
-      // Both endpoints are independent. Some videos only expose one of them.
-      const [play, mp4] = await Promise.all([info.playUrl, info.mp4Url].map(url =>
-        biliGet(url).catch(err => ({ message: err.name === 'TimeoutError' ? '请求超时，请重新解析' : err.message }))
-      ));
-      const body = play.data || play.result || {};
+      const base = loc.kind === 'ugc'
+        ? `https://api.bilibili.com/x/player/playurl?bvid=${info.bvid}&cid=${info.cid}`
+        : `https://api.bilibili.com/pgc/player/web/playurl?ep_id=${loc.epId}`;
+      const ensureCurrent = () => {
+        if (currentKey() !== key || cache.promise !== promise) throw new DOMException('视频已切换', 'AbortError');
+      };
+      const { body, playError, mp4, mp4Error } = await Media.biliPlayback((query, timeout) => {
+        ensureCurrent();
+        return biliGet(base + '&' + query, timeout);
+      });
+      ensureCurrent();
       const dash = body.dash || {};
       info.durationSec = dash.duration ? Number(dash.duration) : (body.timelength || 0) / 1000;
       const dur = info.durationSec;
@@ -326,25 +330,16 @@
         });
       }
 
-      // 多段 durl 不能把第一段当作整部视频，也不能误标为无声音轨。
-      const single = data => data?.durl?.length === 1 && !/flv/i.test(data.format || '') &&
-        Media.safeMedia(site, data.durl[0].url);
-      const combined = [mp4.data || mp4.result, body].find(single);
-      if (!info.videos.length && !info.audios.length && !combined) {
-        const reason = [play.message, mp4.message].find(msg => msg && msg !== '0');
-        throw new Error(reason || '没有可用的完整视频或独立音视频流');
-      }
-      if (combined) {
-        const file = combined.durl[0];
-        info.mp4 = {
-          quality: combined.quality,
-          name: QUALITY_NAME[combined.quality] || '完整视频',
-          size: file.size || 0,
-          url: file.url.replace(/^http:/, 'https:'),
-          backups: file.backup_url || []
-        };
+      if (mp4) {
+        info.mp4 = { ...mp4, name: QUALITY_NAME[mp4.quality] || '完整视频' };
+      } else if (!info.videos.length && !info.audios.length) {
+        const reason = mp4Error || playError;
+        if (reason) throw new Error(`获取播放地址失败（${reason}）`);
+        info.notice = '没有可用的完整视频或独立音视频流。';
       } else {
-        info.notice = '没有可用的完整 MP4，可展开下方选项单独保存音视频流。';
+        info.mp4Error = mp4Error;
+        info.notice = mp4Error ? `无法获取 MP4 直链（${mp4Error}），请稍后重新解析。`
+          : '没有可用的完整 MP4，可展开下方选项单独保存音视频流。';
       }
       return info;
     })();
@@ -395,7 +390,8 @@
         return;
       }
       if (mode === 'mp4' && info.pageUrl) {
-        await copyText(info.pageUrl, '页面链接（无完整 MP4 直链）');
+        const reason = info.mp4Error ? '直链解析失败，' + info.mp4Error : '无完整 MP4 直链';
+        await copyText(info.pageUrl, `页面链接（${reason}）`);
         return;
       }
       if (mode === 'video') {
@@ -419,7 +415,7 @@
       if (info.pageUrl) await copyText(info.pageUrl, '页面链接（所选内容不可用）');
       else toast('没有可复制的内容', true);
     } catch (err) {
-      if (!btn.isConnected || currentKey() !== lastKey) return;
+      if (err.name === 'AbortError' || !btn.isConnected || currentKey() !== lastKey) return;
       if (canonicalPageUrl()) {
         await copyText(canonicalPageUrl(), '页面链接（直链解析失败）');
       } else {
@@ -922,7 +918,7 @@
         ]));
       }
       if (files.length) menu.append(filePicker(info, files));
-      else if (info.notice && !segments) menu.append(el('div', { class: 'bpm-empty', text: info.notice }));
+      if (info.notice && (info.mp4Error || (!files.length && !segments))) menu.append(el('div', { class: 'bpm-empty', text: info.notice }));
       menu.append(el('div', { class: 'bpm-status', role: 'status', hidden: '' }));
       const details = el('div', { class: 'bpm-streams', id: 'bpm-extra-actions', hidden: '' });
       if (localStream) {

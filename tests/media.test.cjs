@@ -39,6 +39,81 @@ test('download names avoid path components and device names', () => {
   assert.equal(Media.filename('影片/示例', '720p', 'mp4'), '影片_示例 - 720p.mp4');
 });
 
+const biliRoot = 'https://sample.bilivideo.com/';
+const direct = { quality: 64, format: 'mp4720', durl: [{ url: biliRoot + '720.mp4', size: 123 }] };
+const dash = { dash: { video: [{ id: 80 }], audio: [{ id: 30280 }] } };
+const ok = data => ({ code: 0, data });
+
+// Only the two initial calls may run unconditionally. Each fallback consumes one reply.
+async function bili(replies, play = ok(dash)) {
+  const calls = [];
+  const result = await Media.biliPlayback(async (query, timeout) => {
+    const params = new URLSearchParams(query);
+    if (params.get('fnval') === '4048') return play;
+    calls.push([params.get('qn'), params.get('fnval'), params.get('platform'), timeout]);
+    const reply = replies[calls.length - 1];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
+  return { ...result, calls };
+}
+
+test('Bilibili accepts a single complete file, promotes only safe backups and skips retries', async () => {
+  const spare = biliRoot + 'spare.mp4?x=1';
+  const urls = ['https://sample.bilivideo.com:4483/a.mp4', biliRoot + 'a.mp4?range=1-2',
+    'https://bilivideo.com.example.org/x.mp4', 'http://sample.bilivideo.com/720.mp4', direct.durl[0].url, spare];
+  for (const field of ['backup_url', 'backupUrl']) {
+    const file = { url: 'https://invalid.example/a.mp4', [field]: urls, size: 123 };
+    const result = await bili([{ code: 0, result: { ...direct, durl: [file] } }]);
+    assert.deepEqual(result.mp4, { ...direct.durl[0], quality: 64, backups: [spare] });
+    assert.equal(result.calls.length, 1);
+  }
+  const fast = await bili([ok(direct)]);
+  assert.equal(fast.mp4.url, direct.durl[0].url);
+  assert.equal(fast.calls.length, 1);
+  assert.equal((await bili([ok({})], ok(direct))).calls.length, 1);
+});
+
+test('Bilibili retries at 720P then uses the other HTML5 format, preserving the actual quality', async () => {
+  const exact = await bili([new DOMException('timeout', 'TimeoutError'), ok(direct)]);
+  assert.equal(exact.calls.length, 2);
+  assert.equal(exact.mp4.quality, 64);
+  assert.ok(!exact.mp4Error);
+  const result = await bili([ok({}), ok({ durl: [null] }), ok({ ...direct, quality: 32 })]);
+  assert.deepEqual(result.calls.map(c => c.slice(0, 3)), [
+    ['127', '1', 'html5'], ['64', '1', 'html5'], ['64', '0', 'html5']
+  ]);
+  assert.ok(result.calls.slice(1).every(c => c[3] > 0 && c[3] <= 2500));
+  assert.equal(result.mp4.quality, 32);
+  assert.equal(result.body, dash);
+  assert.ok(!result.mp4Error);
+});
+
+test('Bilibili rejects partial files, FLV, playlists and video-only tracks without losing DASH', async () => {
+  for (const data of [{ durl: [...direct.durl, ...direct.durl] }, { ...direct, format: 'flv720' },
+    { durl: [{ url: biliRoot + 'stream.m3u8' }] }, { durl: [{ url: biliRoot + 'video.m4s' }] }]) {
+    const result = await bili([ok(data), ok(data), ok(data)]);
+    assert.ok(!result.mp4);
+    assert.ok(!result.mp4Error);
+    assert.equal(result.body, dash);
+    assert.equal(result.calls.length, 3);
+  }
+});
+
+test('Bilibili distinguishes unavailable files from request errors and stops on denials', async () => {
+  const failed = await bili([ok({}), new Error('HTTP 502'), ok({})]);
+  assert.ok(!failed.mp4);
+  assert.match(failed.mp4Error, /502/);
+  assert.equal(failed.body, dash);
+  for (const reply of [new Error('HTTP 403'), new Error('HTTP 429'), { code: -352, data: direct }]) {
+    const denied = await bili([reply, ok(direct)]);
+    assert.equal(denied.calls.length, 1);
+    assert.ok(denied.mp4Error);
+    assert.ok(!denied.mp4);
+  }
+  await assert.rejects(bili([new DOMException('cancel', 'AbortError')]), { name: 'AbortError' });
+});
+
 test('complete files prefer direct downloads, respect codec choice and require AAC', () => {
   const url = 'https://example.bilivideo.com/media';
   const mp4 = { url, quality: 64 };

@@ -26,6 +26,58 @@ const Media = (() => {
     }
   }
 
+  function biliMp4(data) {
+    // The first segment of a multi-part durl is not a complete video.
+    if (!Array.isArray(data?.durl) || data.durl.length !== 1 || /flv/i.test(data.format)) return;
+    const file = data.durl[0];
+    if (!file) return;
+    const candidates = [file.url, file.backup_url, file.backupUrl].flat();
+    const urls = new Set();
+    for (const value of candidates) {
+      const url = safeMedia('bili', value);
+      if (url && !/\.(?:flv|m4s|m4a|mp3)$/i.test(new URL(url).pathname)) urls.add(url);
+    }
+    const [url, ...backups] = urls;
+    if (url) return { quality: data.quality, size: file.size || 0, url, backups };
+  }
+
+  async function biliPlayback(get) {
+    async function load(query, timeout) {
+      try {
+        const res = await get(query, timeout);
+        if (res?.code !== 0) {
+          const code = res?.code;
+          if (!Number.isInteger(code)) return { error: '接口响应异常' };
+          // Do not repeat verification, account, rate-limit or permission failures.
+          return { error: '接口错误 ' + code, stop: ![-400, -500, -503].includes(code) };
+        }
+        const data = res.data || res.result;
+        return data && typeof data === 'object' && !Array.isArray(data) ? { data } : { error: '接口响应异常' };
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+        if (err.name === 'TimeoutError') return { error: '请求超时' };
+        const status = /^HTTP (\d{3})$/.exec(err.message)?.[1];
+        if (status) return { error: err.message, stop: status.startsWith('4') && !['400', '408'].includes(status) };
+        return { error: '请求失败' };
+      }
+    }
+
+    const html5 = qn => 'qn=' + qn + '&fnval=1&platform=html5&high_quality=1';
+    const [play, first] = await Promise.all([load('qn=127&fnval=4048&fourk=1'), load(html5(127))]);
+    let mp4 = biliMp4(first.data) || biliMp4(play.data);
+    let mp4Error = first.error;
+    // Preserve the two-request fast path. Only a missing file warrants a bounded 720P retry.
+    if (!mp4 && !first.stop && !play.stop) {
+      for (const query of [html5(64), 'qn=64&fourk=1&fnver=0&fnval=0&otype=json&platform=html5']) {
+        const attempt = await load(query, 2000);
+        mp4 = biliMp4(attempt.data);
+        if (attempt.error) mp4Error = attempt.error;
+        if (mp4 || attempt.stop) break;
+      }
+    }
+    return { body: play.data || {}, playError: play.error, mp4, mp4Error: mp4 ? undefined : mp4Error };
+  }
+
   function filename(title, label, ext) {
     const name = Array.from([title, label].filter(Boolean).join(' - ')
       .normalize('NFC').replace(/[\u0000-\u001f\\/:*?"<>|\u202a-\u202e\u2066-\u2069]/g, '_'))
@@ -210,6 +262,6 @@ const Media = (() => {
     return files.sort((a, b) => (youtube && Number(!!a.audio) - Number(!!b.audio)) || b.quality - a.quality);
   }
 
-  return { youtubeId, safeMedia, filename, readPlayer, youtube, completeFiles };
+  return { youtubeId, safeMedia, biliPlayback, filename, readPlayer, youtube, completeFiles };
 })();
 if (typeof module !== 'undefined') module.exports = Media;

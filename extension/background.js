@@ -76,7 +76,9 @@ async function handle(msg, sender) {
   const site = ({ 'www.bilibili.com': 'bili', 'www.youtube.com': 'youtube', 'www.douyin.com': 'douyin' })[page.hostname];
   if (!site || !sender.tab || sender.frameId !== 0 || page.protocol !== 'https:') throw new Error('无效页面');
   if (msg.type === 'biliFetch' && site === 'bili' && new URL(msg.url).origin === 'https://api.bilibili.com') {
-    const res = await fetch(msg.url, { credentials: 'include', signal: AbortSignal.timeout(12000), headers: { Accept: 'application/json' } });
+    const timeout = msg.deadline ? Math.min(12000, msg.deadline - Date.now()) : 12000;
+    if (timeout <= 0) throw new DOMException('请求超时', 'TimeoutError');
+    const res = await fetch(msg.url, { credentials: 'include', signal: AbortSignal.timeout(timeout), headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
