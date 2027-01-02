@@ -1041,6 +1041,8 @@
     const left = document.querySelector(regular ? '.video-toolbar-left' : '.toolbar-left');
     const row = right?.parentElement;
     if (!row || !left || left.parentElement !== row || !getComputedStyle(row).display.includes('flex')) return;
+    // Vue 接管服务端渲染的页面前，插入额外子节点会导致整页重新挂载。
+    if (row.closest('#app[data-server-rendered]')) return;
     const space = row.clientWidth - Math.max(left.offsetWidth, left.scrollWidth)
       - Math.max(right.offsetWidth, right.scrollWidth);
     return { parent: row, before: right, ogv: !regular, compact: space < 96, hidden: space < 52 || !right.offsetHeight };
@@ -1203,7 +1205,11 @@
       tick();
     });
   }
-  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+  const observer = new MutationObserver(schedule);
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true,
+    ...(site === 'bili' ? { attributeFilter: ['data-server-rendered'] } : {})
+  });
   // Only the Douyin feed uses viewport visibility to identify the active item.
   if (site === 'douyin') window.addEventListener('scroll', schedule, { capture: true, passive: true });
   for (const event of ['resize', 'popstate', 'yt-navigate-finish', 'loadedmetadata', 'play', 'fullscreenchange']) {

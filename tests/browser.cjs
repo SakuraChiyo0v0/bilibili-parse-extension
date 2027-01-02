@@ -60,7 +60,8 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
         contentType:'text/html; charset=utf-8',
         body:'<!doctype html><title>测试页</title><style>body{margin:0}#bilibili-player, #movie_player,video{display:block;width:100%;height:420px;background:#222}.row{display:flex;align-items:center;justify-content:space-between;height:56px}</style>' +
           '<div data-e2e="feed-active-video"><div id="bilibili-player"><div id="movie_player"><video></video></div></div></div>' +
-          '<ytd-watch-metadata class="row"><span class="video-toolbar-left" id="owner">赞</span><span class="video-toolbar-right" id="top-level-buttons-computed">分享</span></ytd-watch-metadata>'
+          '<div id="app"' + (u.searchParams.has('ssr') ? ' data-server-rendered="true"' : '') + '>' +
+          '<ytd-watch-metadata class="row"><span class="video-toolbar-left" id="owner">赞</span><span class="video-toolbar-right" id="top-level-buttons-computed">分享</span></ytd-watch-metadata></div>'
       });
       if (u.hostname === 'api.bilibili.com') {
         const json = data => r.fulfill({headers,json:{code:0,data}});
@@ -132,7 +133,12 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       await p.screenshot({path:fixture(name+'.png'),clip:{x:x-16,y:y-12,width:width+32,height:height+24}});
     };
     const shot = name => menu.screenshot({path:fixture(name+'.png')});
-    await p.goto('https://www.bilibili.com/video/BV1234567890');
+    await p.goto('https://www.bilibili.com/video/BV1234567890?ssr');
+    // Delayed Vue hydration expects the original server-rendered children.
+    await p.waitForFunction(() => document.querySelector('#app[data-server-rendered]'));
+    await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await btn.count(), 0);
+    await p.evaluate(() => document.querySelector('#app').removeAttribute('data-server-rendered'));
     // Read the toolbar and button together BEFORE the next animation frame.
     // A viewport overlay that catches up on scroll will fail this check.
     await btn.waitFor();
