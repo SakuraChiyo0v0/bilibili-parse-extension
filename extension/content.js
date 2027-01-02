@@ -757,6 +757,8 @@
     const job = activeSave = { key: lastKey, token: crypto.randomUUID(), info, option, text: '准备下载…' };
     showSave();
     try {
+      // Mark the tab busy before checking the worker lock, closing the race with auto-update.
+      await request({ type: 'beginSave' });
       if (stream.local) {
         job.text = '本机下载中，不使用网页登录状态…';
         showSave();

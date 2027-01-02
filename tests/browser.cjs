@@ -827,11 +827,47 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await popup.locator('#autoUpdate').uncheck();
     await popup.locator('#autoUpdate:enabled').waitFor();
     assert.ok(await popup.locator('#updateSchedule').isHidden());
+    assert.ok(await popup.locator('#autoInstall').isDisabled());
     assert.equal(await worker.evaluate(async()=>!!await chrome.alarms.get('check-release')),false);
     await popup.locator('#autoUpdate').check();
     await popup.locator('#autoUpdate:enabled').waitFor();
     assert.equal(await worker.evaluate(async()=>(await chrome.alarms.get('check-release')).periodInMinutes),720);
+    assert.ok(await popup.locator('#autoInstall').isEnabled());
+    assert.equal(await popup.locator('#autoInstall').isChecked(),false);
     await popup.locator('body').screenshot({path:fixture('update.png')});
+    // Simulate only the permission dialog and native port. The real alarm,
+    // popup, worker, tab checks and downloads search must all run.
+    await popup.evaluate(()=>{chrome.permissions.request = async () => true});
+    await worker.evaluate(()=>{
+      const contains = chrome.permissions.contains, connect = chrome.runtime.connectNative;
+      chrome.permissions.contains = async () => true;
+      self.updateCalls = [];
+      chrome.runtime.connectNative = () => {
+        let reply;
+        return {
+          onMessage:{addListener(fn){reply=fn}}, onDisconnect:{addListener(){}}, disconnect(){},
+          postMessage(msg) {
+            self.updateCalls.push(msg.op);
+            reply(msg.op === 'probe' ? {ok:true,protocol:1} : {ok:false,error:'模拟校验失败'});
+          }
+        };
+      };
+      self.restoreUpdater = () => {
+        chrome.permissions.contains = contains;
+        chrome.runtime.connectNative = connect;
+      };
+    });
+    await popup.locator('#autoInstall').check();
+    await popup.locator('#updateMessage').filter({hasText:'模拟校验失败'}).waitFor({timeout:8000});
+    assert.deepEqual(await worker.evaluate(()=>self.updateCalls),['probe','install']);
+    await popup.locator('#autoInstall:enabled').waitFor();
+    await popup.locator('#autoInstall').uncheck();
+    await popup.locator('#autoInstall:enabled').waitFor();
+    assert.equal(await worker.evaluate(async()=>(await chrome.storage.local.get('autoInstall')).autoInstall),false);
+    await worker.evaluate(async()=>{
+      self.restoreUpdater();
+      await chrome.storage.local.remove(['nativeUpdate','nativeDownload']);
+    });
     await popup.locator('#updateSettings summary').click();
     assert.equal(await popup.locator('#buttonPosition').count(),0);
     await popup.locator('#singleClickMode').selectOption('page');

@@ -28,6 +28,7 @@ function save() {
 async function setupUpdates() {
   const byId = id => document.getElementById(id);
   const check = byId('checkUpdate'), install = byId('installUpdate'), auto = byId('autoUpdate');
+  const automatic = byId('autoInstall');
   const helper = byId('updater'), native = byId('native');
   const permission = { permissions: ['nativeMessaging'] };
   const releases = 'https://github.com/SakuraChiyo0v0/bilibili-parse-extension/releases/';
@@ -47,6 +48,7 @@ async function setupUpdates() {
   function render(info, manual = false) {
     state = info;
     auto.checked = info.auto;
+    automatic.checked = info.autoInstall;
     byId('updateSchedule').hidden = !info.auto;
     const tag = 'v' + info.available;
     byId('availableUpdate').hidden = !info.available;
@@ -71,6 +73,7 @@ async function setupUpdates() {
 
   function busy(value) {
     pending = value;
+    automatic.disabled = value || !state?.auto || !!state?.installing;
     check.disabled = auto.disabled = helper.disabled = native.disabled = install.disabled = value || !!state?.installing;
   }
 
@@ -80,7 +83,10 @@ async function setupUpdates() {
     try {
       await operation();
     } catch (error) {
-      if (state) auto.checked = state.auto;
+      if (state) {
+        auto.checked = state.auto;
+        automatic.checked = state.autoInstall;
+      }
       message(error.message);
     } finally {
       busy(false);
@@ -118,12 +124,17 @@ async function setupUpdates() {
     render(await request('check'), true);
   }));
   auto.addEventListener('change', () => act(async () => render(await request('auto', { value: auto.checked }))));
+  automatic.addEventListener('change', () => act(async () => {
+    const value = automatic.checked;
+    if (value && !state.helper) await toggleNative(true);
+    render(await request('autoInstall', { value }));
+  }));
   native.addEventListener('click', () => act(() => toggleNative(false)));
   helper.addEventListener('click', () => act(() => toggleNative(true)));
   install.addEventListener('click', () => act(async () => {
     if (!state.helper) {
       byId('updateSettings').open = true;
-      helper.focus();
+      (auto.checked ? automatic : helper).focus();
       return;
     }
     message('正在校验并安装，完成后将重载扩展…');

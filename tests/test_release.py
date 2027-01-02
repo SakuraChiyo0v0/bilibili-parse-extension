@@ -124,6 +124,18 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "摘要"):
             release.run(False)
 
+    def test_installer_depends_on_target_commit(self):
+        installer = Path("install.cmd")
+        installer.write_bytes(b"@echo off\n")
+        self.save()
+        self.assertEqual(release.plan("v1.3.1"), "v1.3.2")
+        sha = release.prepare("v1.3.2")
+        installer.unlink()
+        for tag, target, present in (("v1.3.1", commit("v1.3.1"), False), ("v1.3.2", sha, True)):
+            with ZipFile(BytesIO(release.build_zip(target, tag))) as archive:
+                self.assertEqual("install.cmd" in archive.namelist(), present)
+            self.assertEqual("install.cmd" in release.notes("v1.3.1", tag, target), present)
+
     def test_manual_version_and_resume(self):
         Path(MANIFEST).write_text('{"version":"2.0.0"}')
         self.save()

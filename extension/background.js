@@ -1,5 +1,6 @@
 importScripts('media.js', 'segments.js', 'updates.js');
-Updates.start();
+let nativeDownloads = 0;
+Updates.start(() => nativeDownloads > 0);
 
 async function localDownloadEnabled() {
   const { nativeDownload = true } = await chrome.storage.local.get('nativeDownload');
@@ -87,6 +88,10 @@ async function handle(msg, sender) {
   const page = new URL(sender.url);
   const site = ({ 'www.bilibili.com': 'bili', 'www.youtube.com': 'youtube', 'www.douyin.com': 'douyin' })[page.hostname];
   if (!site || !sender.tab || sender.frameId !== 0 || page.protocol !== 'https:') throw new Error('无效页面');
+  if (msg.type === 'beginSave') {
+    if (Updates.isInstalling()) throw new Error('扩展正在更新，请稍后刷新页面');
+    return true;
+  }
   if (msg.type === 'biliFetch' && site === 'bili' && new URL(msg.url).origin === 'https://api.bilibili.com') {
     const timeout = msg.deadline ? Math.min(12000, msg.deadline - Date.now()) : 12000;
     if (timeout <= 0) throw new DOMException('请求超时', 'TimeoutError');
@@ -134,7 +139,9 @@ async function handle(msg, sender) {
     if (!await localDownloadEnabled()) {
       throw new Error('请先在扩展设置中启用本机下载');
     }
+    if (Updates.isInstalling()) throw new Error('扩展正在更新，请稍后刷新页面');
     let reply;
+    nativeDownloads++;
     try {
       reply = await nativeDownload(msg, sender);
     } catch (err) {
@@ -145,6 +152,8 @@ async function handle(msg, sender) {
         throw new Error('本机组件与扩展 ID 不匹配，请用当前 ID 重新运行 native/setup.cmd');
       }
       throw err;
+    } finally {
+      nativeDownloads--;
     }
     if (!reply?.ok) throw new Error(reply?.error || '本机下载失败');
     return reply.name;

@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 MANIFEST = "extension/manifest.json"
 PACKAGE = ("README.md", "extension", "native")
-CODE = ("extension", "native", ":(exclude,icase)*.md")
+CODE = ("extension", "native", "install.cmd", ":(exclude,icase)*.md")
 SUMS = "SHA256SUMS.txt"
 RELEASES = "repos/{owner}/{repo}/releases"
 BOT = ("-c", "user.name=github-actions[bot]", "-c",
@@ -79,8 +79,13 @@ def prepare(tag):
     return commit("HEAD")
 
 
+def package_paths(sha):
+    # git archive rejects missing paths on tags predating the installer.
+    return (*PACKAGE, "install.cmd") if git("ls-tree", sha, "--", "install.cmd") else PACKAGE
+
+
 def verify_zip(data, sha, tag):
-    entries = git("ls-tree", "-rz", sha, "--", *PACKAGE).rstrip(b"\0").split(b"\0")
+    entries = git("ls-tree", "-rz", sha, "--", *package_paths(sha)).rstrip(b"\0").split(b"\0")
     files = set()
     for entry in entries:
         meta, path = entry.split(b"\t", 1)
@@ -99,7 +104,7 @@ def verify_zip(data, sha, tag):
 
 
 def build_zip(sha, tag):
-    package = git("archive", "--format=zip", "-6", sha, "--", *PACKAGE)
+    package = git("archive", "--format=zip", "-6", sha, "--", *package_paths(sha))
     verify_zip(package, sha, tag)
     return package
 
@@ -165,6 +170,9 @@ def notes(latest, tag, sha):
     changes = git("log", "--format=%s", "--no-merges", f"{latest}..{sha}", "--", *CODE)
     subjects = [s for s in changes.decode().splitlines() if s != f"chore: 发布视频解析助手 {tag}"]
     bullets = "\n".join("- " + s for s in subjects)
+    install = ("首次安装请完整解压到固定目录，双击 **install.cmd** 选择 Chrome 或 Edge，按提示加载扩展并开启「自动安装新版」（需 Python 3.10+）。"
+               if "install.cmd" in package_paths(sha) else
+               "首次安装时，在 Chrome 或 Edge 扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，打开解压后的 extension 文件夹。")
     return f"""## [更新内容]({url}/compare/{latest}...{tag})
 
 {bullets}
@@ -172,7 +180,7 @@ def notes(latest, tag, sha):
 ## 安装或升级
 
 下载 **{filename(tag)}** 并完整解压，可用附件 SHA256SUMS.txt 校验。
-首次安装时，在 Chrome 或 Edge 扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，打开解压后的 extension 文件夹。
+{install}
 升级时请保留原加载路径，更新文件后重新加载扩展，再刷新视频页。
 
 请只保存有权下载的内容。详见[使用说明]({url}/blob/{tag}/README.md)。

@@ -21,7 +21,9 @@ function fixture() {
   const state = { store, ports, info:metadata('1.10.0'), checks:0, reloads:0 };
   const listener = name => ({ addListener(fn) { events[name] = fn; } });
   const chrome = {
+    downloads:{search:async()=>state.downloads || []},
     runtime: {
+      id:'test-id',
       getManifest:()=>({version:'1.9.9'}), onStartup:listener('startup'), onInstalled:listener('loaded'),
       reload() { state.reloads++; },
       connectNative(name) {
@@ -43,7 +45,7 @@ function fixture() {
       setBadgeText({text}){ state.badge = text; }, setBadgeBackgroundColor(){}, setTitle(){}
     },
     tabs:{query:async()=>[{id:1}],sendMessage:async()=>!!state.busy},
-    alarms:{onAlarm:listener('alarm'), create(name,config){ state.alarm = config; },clear(){ delete state.alarm; }}
+    alarms:{onAlarm:listener('alarm'), create(name,config){ state.alarm = {name,...config}; },clear(){ delete state.alarm; }}
   };
   const fetch = async (url, options) => {
     state.checks++;
@@ -52,7 +54,7 @@ function fixture() {
     return { ok:!state.failure, status:state.failure, json:async()=>state.info };
   };
   const updates = vm.runInNewContext(code + '\nUpdates;', {chrome, fetch, AbortSignal});
-  updates.start();
+  updates.start(()=>!!state.nativeBusy);
   state.events = events;
   state.call = (action, extra) => updates.handle({action,...extra});
   return state;
@@ -184,4 +186,113 @@ test('API fallback reads checksums only, installing requires opt-in, exact relea
   f.events.removed({permissions:['nativeMessaging']});
   assert.equal(f.store.nativeUpdate,false);
   assert.equal(f.store.nativeDownload,false);
+});
+
+const tick = f => f.events.alarm({name:'check-release'});
+const optIn = f => f.call('autoInstall',{value:true});
+
+async function withHelper() {
+  const f=fixture();
+  f.granted=true;
+  await f.call('enable');
+  return f;
+}
+
+test('auto-install requires automatic checks, an enabled helper and native permission',async()=>{
+  for (const missing of ['auto','helper','permission']) {
+    const f=fixture();
+    f.granted=true;
+    if (missing!=='helper') await f.call('enable');
+    if (missing==='auto') await f.call('auto',{value:false});
+    if (missing==='permission') f.granted=false;
+    await assert.rejects(optIn(f),missing);
+    assert.equal((await f.call('status')).autoInstall,false,missing);
+    assert.notEqual(f.store.autoInstall,true,missing);
+  }
+});
+
+test('opting in only schedules a check and only a release alarm installs the fresh result',async()=>{
+  const f=await withHelper();
+  assert.equal((await f.call('status')).autoInstall,false);
+  const checks=f.checks;
+  delete f.alarm;
+  assert.equal((await optIn(f)).autoInstall,true);
+  assert.equal(f.store.autoInstall,true);
+  assert.equal(f.alarm.name,'check-release');
+  assert.equal(f.checks,checks);
+  await f.call('check');
+  await f.events.alarm({name:'unrelated'});
+  assert.equal(f.checks,checks+1);
+  assert.deepEqual(f.ports,[{op:'probe'}]);
+  assert.equal(f.reloads,0);
+  f.info=metadata('1.11.0');
+  f.reply={ok:true,version:'1.11.0'};
+  await tick(f);
+  assert.equal(f.checks,checks+2);
+  assert.deepEqual(f.ports.slice(1),[{op:'install',current:'1.9.9',version:'1.11.0',digest}]);
+  assert.equal(f.reloads,1);
+});
+
+test('active saves and extension downloads defer installation on the same alarm for five minutes',async()=>{
+  for (const busy of [true,false]) {
+    const f=await withHelper();
+    await optIn(f);
+    f.busy=busy;
+    if (!busy) f.downloads=[{state:'in_progress',byExtensionId:'test-id'}];
+    const start=Date.now();
+    await tick(f);
+    assert.deepEqual(f.ports,[{op:'probe'}]);
+    assert.equal(f.reloads,0);
+    assert.equal(f.alarm.name,'check-release');
+    assert.ok(f.alarm.when>=start+300000 && f.alarm.when<=Date.now()+300000);
+    f.busy=false;
+    f.downloads=[];
+    await tick(f);
+    assert.equal(f.ports.at(-1).op,'install');
+    assert.equal(f.reloads,1);
+  }
+});
+
+test('failed checks never install cached releases and failed automatic installs never reload',async()=>{
+  const f=await withHelper();
+  await optIn(f);
+  f.failure=429;
+  f.reply={ok:false,error:'校验失败'};
+  await tick(f);
+  assert.ok((await f.call('status')).failed);
+  assert.ok(!f.ports.some(p=>p.op==='install'));
+  assert.equal(f.reloads,0);
+  f.failure=undefined;
+  await tick(f);
+  assert.equal(f.ports.at(-1).op,'install');
+  assert.equal(f.reloads,0);
+});
+
+test('turning off automatic checks or disabling the helper clears auto-install',async()=>{
+  for (const action of ['auto','disable']) {
+    const f=await withHelper();
+    await optIn(f);
+    await f.call(action,{value:false});
+    assert.equal((await f.call('status')).autoInstall,false);
+    assert.notEqual(f.store.autoInstall,true);
+    await tick(f);
+    assert.deepEqual(f.ports,[{op:'probe'}]);
+    assert.equal(f.reloads,0);
+  }
+});
+
+test('a detached native download defers installation and a failed retry backs off',async()=>{
+  const f=await withHelper();
+  await optIn(f);
+  f.nativeBusy=true;
+  await tick(f);
+  assert.equal(f.reloads,0);
+  assert.ok(f.store.release.retryAt);
+  f.nativeBusy=false;
+  f.failure=429;
+  f.reply={ok:false,error:'网络不可用'};
+  await tick(f);
+  assert.equal(f.reloads,0);
+  assert.ok(f.alarm.when>Date.now()+3500000);
+  assert.match((await f.call('status')).error,/网络不可用/);
 });

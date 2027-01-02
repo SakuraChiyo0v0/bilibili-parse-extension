@@ -1,5 +1,4 @@
-// Only the extension popup can ask the worker to install a release. Scheduled
-// checks fetch metadata only, without a GitHub account or website cookies.
+// Background installs require separate opt-in and a fresh, validated release.
 const Updates = (() => {
   const repo = 'SakuraChiyo0v0/bilibili-parse-extension';
   const host = 'com.sakurachiyo.video_update';
@@ -8,6 +7,7 @@ const Updates = (() => {
   const store = chrome.storage.local;
   const hour = 3600000;
   let checking, installing = false;
+  let nativeBusy = () => false;
 
   function parts(version) {
     if (typeof version !== 'string' || !/^[0-9]{1,5}(\.[0-9]{1,5}){2}$/.test(version)) return;
@@ -69,7 +69,7 @@ const Updates = (() => {
       const port = chrome.runtime.connectNative(host);
       port.onDisconnect.addListener(() => {
         void chrome.runtime.lastError;
-        reject(new Error('未连接到更新助手，请在原目录运行 native/setup-update.cmd'));
+        reject(new Error('未连接到更新助手，请在解压目录运行 install.cmd'));
       });
       port.onMessage.addListener(reply => {
         if (reply?.ok === true) resolve(reply);
@@ -88,13 +88,15 @@ const Updates = (() => {
   }
 
   async function status() {
-    const { autoUpdate, release, updatedTo, installError } =
-      await store.get(['autoUpdate', 'release', 'updatedTo', 'installError']);
+    const { autoUpdate, autoInstall, release, updatedTo, installError } =
+      await store.get(['autoUpdate', 'autoInstall', 'release', 'updatedTo', 'installError']);
     const available = newer(release?.version) ? release.version : '';
+    const helper = await enabled();
     return {
-      auto: autoUpdate !== false, helper: await enabled(), installing, available,
+      auto: autoUpdate !== false, helper, installing, available,
+      autoInstall: autoInstall === true && autoUpdate !== false && helper,
       checked: release?.checked || 0, failed: !!release?.error,
-      error: (available && installError) || release?.error || '', updated: updatedTo === current
+      error: release?.error || (available && installError) || '', updated: updatedTo === current
     };
   }
 
@@ -105,10 +107,10 @@ const Updates = (() => {
   }
 
   async function schedule() {
-    const { autoUpdate, release } = await store.get(['autoUpdate', 'release']);
+    const { autoUpdate, autoInstall, release } = await store.get(['autoUpdate', 'autoInstall', 'release']);
     await showBadge(release);
     if (autoUpdate === false) return chrome.alarms.clear(alarm);
-    await arm((release?.checked || 0) + (release?.error ? hour : 12 * hour));
+    await arm((autoInstall && release?.retryAt) || (release?.checked || 0) + (release?.error ? hour : 12 * hour));
   }
 
   async function check(manual) {
@@ -119,11 +121,15 @@ const Updates = (() => {
       info = await latest();
     } catch (error) {
       info = { ...release, error: error.message };
+      delete info.retryAt;
     }
     const changes = { release: { ...info, checked: Date.now() } };
-    if (info.version !== release?.version) changes.installError = '';
+    if (release?.retryAt || info.version !== release?.version) changes.installError = '';
     await store.set(changes);
     await schedule();
+    if (!manual && !info.error && newer(info.version) && !installing && (await status()).autoInstall) {
+      await install(info.version, true);
+    }
   }
 
   function refresh(manual) {
@@ -131,14 +137,19 @@ const Updates = (() => {
     return checking;
   }
 
+  class BusyError extends Error {}
+
   async function ensureIdle() {
     const tabs = await chrome.tabs.query({});
     const busy = await Promise.all(tabs.filter(t => t.id >= 0 && !t.discarded).map(t =>
       chrome.tabs.sendMessage(t.id, { type: 'hasActiveSave' }, { frameId: 0 }).catch(() => false)));
-    if (busy.some(Boolean)) throw new Error('正在保存视频，完成后再点「立即更新」');
+    const downloads = await chrome.downloads.search({ state: 'in_progress', limit: 0 });
+    if (nativeBusy() || busy.some(Boolean) || downloads.some(d => d.byExtensionId === chrome.runtime.id)) {
+      throw new BusyError('正在保存视频，完成后再点「立即更新」');
+    }
   }
 
-  async function install(version) {
+  async function install(version, automatic = false) {
     if (installing) throw new Error('正在更新，请稍候');
     installing = true;
     try {
@@ -149,6 +160,7 @@ const Updates = (() => {
       }
       const { digest } = validate(version, release.digest);
       await ensureIdle();
+      if (automatic && !(await status()).autoInstall) return;
       const reply = await native({ op: 'install', current, version, digest });
       if (reply.version !== version) throw new Error('安装版本不一致，未重载扩展');
       await ensureIdle();
@@ -156,9 +168,17 @@ const Updates = (() => {
       chrome.runtime.reload();
     } catch (error) {
       // A user can close and reopen the popup while the host is working.
+      if (automatic && error instanceof BusyError) {
+        const { release } = await store.get('release');
+        installing = false;
+        await store.set({ release: { ...release, retryAt: Date.now() + 5 * 60000 },
+          installError: '正在保存视频，5 分钟后重试自动更新' });
+        await schedule();
+        return;
+      }
       installing = false;
       await store.set({ installError: error.message });
-      throw error;
+      if (!automatic) throw error;
     } finally {
       installing = false;
     }
@@ -177,9 +197,23 @@ const Updates = (() => {
         await refresh(true);
         break;
       case 'auto':
-        await store.set({ autoUpdate: msg.value === true });
+        if (msg.value !== true) await store.remove('installError');
+        await store.set(msg.value === true ? { autoUpdate: true } : { autoUpdate: false, autoInstall: false });
         await schedule();
         break;
+      case 'autoInstall': {
+        if (msg.value === true) {
+          const info = await status();
+          if (!info.auto || !info.helper) throw new Error('请先开启自动检查并启用一键更新');
+          await store.set({ autoInstall: true });
+          await arm(0);
+        } else {
+          await store.set({ autoInstall: false });
+          await store.remove('installError');
+          await schedule();
+        }
+        break;
+      }
       case 'enable': {
         const reply = await native({ op: 'probe' });
         if (reply.protocol !== 1) throw new Error('请重新安装更新助手');
@@ -189,7 +223,7 @@ const Updates = (() => {
       }
       case 'disable':
         await store.remove('installError');
-        await store.set({ nativeUpdate: false });
+        await store.set({ nativeUpdate: false, autoInstall: false });
         break;
       case 'dismiss': await store.remove('updatedTo'); break;
       case 'install': await install(msg.version); break;
@@ -198,16 +232,17 @@ const Updates = (() => {
     return status();
   }
 
-  function start() {
+  function start(hasNativeDownloads = () => false) {
+    nativeBusy = hasNativeDownloads;
     chrome.runtime.onStartup.addListener(schedule);
     chrome.runtime.onInstalled.addListener(schedule);
     chrome.alarms.onAlarm.addListener(a => {
       if (a.name === alarm) return refresh(false);
     });
     chrome.permissions.onRemoved.addListener(p => {
-      if (p.permissions?.includes('nativeMessaging')) store.set({ nativeUpdate: false, nativeDownload: false });
+      if (p.permissions?.includes('nativeMessaging')) store.set({ nativeUpdate: false, autoInstall: false, nativeDownload: false });
     });
   }
 
-  return { start, handle };
+  return { start, handle, isInstalling: () => installing };
 })();
