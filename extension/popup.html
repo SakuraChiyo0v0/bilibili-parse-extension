@@ -6,122 +6,120 @@
     <style>
       :root {
         color-scheme: light;
+        --accent: #00aeec;
+        --link: #007fae;
+        --hover: #eaf9fd;
+        --line: #e3e6e9;
+        --muted: #61666d;
       }
       body {
-        width: 292px;
+        width: 332px;
         margin: 0;
-        padding: 14px 16px 16px;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-        font-size: 13px;
+        padding: 16px 16px 4px;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
         color: #18191c;
+        background: white;
       }
-      h1 {
-        margin: 0 0 4px;
-        font-size: 15px;
-      }
-      #version {
-        color: #61666d;
-        font-size: 12px;
-        font-weight: 400;
-      }
-      header, .updateLine {
+      header, .updateLine, .row, summary {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
         gap: 8px;
       }
-      #checkUpdate {
-        background: none;
-        border: 0;
-        padding: 0;
+      h1 { margin: 0; font-size: 17px; }
+      #version { font-size: 12px; font-weight: 400; color: var(--muted); }
+      p { margin: 8px 0; color: var(--muted); font-size: 13px; }
+      header { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+      button, select, summary, input, label { cursor: pointer; }
+      button, select {
+        border-radius: 7px;
         font: inherit;
-        cursor: pointer;
+        color: inherit;
+        background: white;
       }
-      #checkUpdate, #updates a { color: #086c98; }
-      #updates {
-        padding: 9px 10px;
-        margin: 0 0 12px;
-        line-height: 1.6;
-        background: #ecf7fc;
-        border-radius: 8px;
-      }
-      #updateMessage:empty { display: none; }
-      #updateMessage { overflow-wrap: anywhere; }
-      .updateLine { align-items: center; }
-      #installUpdate {
-        padding: 6px 10px;
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      button {
         border: 0;
-        border-radius: 6px;
+        padding: 7px 12px;
+        font-size: 13px;
+        color: var(--link);
+        background: var(--hover);
+      }
+      button:hover:enabled { background: #d5f3fc; }
+      button:disabled, input:disabled { opacity: .6; cursor: wait; }
+      #checkUpdate { background: transparent; padding: 4px 8px; margin-right: -8px; }
+      #checkUpdate:hover:enabled { background: var(--hover); }
+      #updates {
+        margin-top: 12px;
+        padding: 10px 12px;
+        background: var(--hover);
+        border-radius: 8px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      #updates a { color: var(--link); }
+      #currentVideo, #installUpdate {
         color: white;
-        background: #086c98;
+        background: var(--link);
         font-weight: 600;
-        cursor: pointer;
       }
-      button:disabled { opacity: .6; cursor: wait; }
-      #updateSettings label { margin: 0; font-weight: 400; }
-      #updateSettings p { margin: 8px 0; color: #61666d; }
-      p.tip {
-        margin: 0 0 12px;
-        color: #61666d;
-        line-height: 1.5;
-      }
-      label {
+      #currentVideo { width: 100%; margin-top: 14px; padding: 10px; }
+      #currentVideo:hover, #installUpdate:hover:enabled { background: #006f99; }
+      body > label {
         display: block;
         margin: 14px 0 6px;
         font-weight: 600;
       }
       select {
         width: 100%;
-        padding: 9px 8px;
-        border: 1px solid #e3e5e7;
-        border-radius: 6px;
-        background: #f7f8fa;
-        color: #24272a;
-        font: inherit;
-        cursor: pointer;
+        padding: 8px 10px;
+        border: 1px solid #d6dbe0;
       }
-      .row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 12px;
-      }
-      .row input {
+      select:hover { border-color: var(--accent); }
+      .row { flex-direction: row-reverse; min-height: 48px; }
+      .row label { flex: 1; }
+      input[type="checkbox"] {
+        appearance: none;
+        width: 34px;
+        height: 20px;
         margin: 0;
+        border-radius: 10px;
+        background: #a0a6ae;
       }
-      .saved {
-        margin-top: 10px;
-        color: #086c98;
-        min-height: 18px;
+      input[type="checkbox"]:checked { background: var(--accent); }
+      input::before {
+        content: "";
+        display: block;
+        width: 16px;
+        height: 16px;
+        margin: 2px;
+        border-radius: 50%;
+        background: white;
       }
-      summary {
-        cursor: pointer;
-        color: #17698b;
+      input:checked::before { transform: translateX(14px); }
+      @media (forced-colors: active) {
+        input[type="checkbox"] { appearance: auto; }
+        input::before { display: none; }
       }
-      details {
-        margin-top: 16px;
-        padding-top: 12px;
-        border-top: 1px solid #e3e5e7;
-        line-height: 1.6;
+      details { border-top: 1px solid var(--line); }
+      details[open] { padding-bottom: 12px; }
+      summary { margin: 0 -16px; padding: 12px 18px 12px 16px; }
+      summary::after {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border: solid currentColor;
+        border-width: 0 1.5px 1.5px 0;
+        transform: translateY(-2px) rotate(45deg);
       }
-      #currentVideo {
-        width: 100%;
-        padding: 10px;
-        font-weight: 600;
-        background: #086c98;
-        color: white;
-        border: 0;
-        border-radius: 8px;
-        cursor: pointer;
-      }
-      #native, #updater {
-        background: #ecf7fc;
-        color: #075f87;
-        border: 0;
-        padding: 6px 12px;
-        border-radius: 6px;
-        cursor: pointer;
-      }
+      details[open] summary { color: var(--link); }
+      details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+      summary:hover { background: var(--hover); }
+      summary:focus-visible { outline-offset: -2px; }
+      details .row { min-height: 28px; }
+      code { overflow-wrap: anywhere; }
+      #extensionId { user-select: all; }
+      #saved:not(:empty) { padding: 8px 0; color: var(--link); font-size: 13px; }
     </style>
   </head>
   <body>
@@ -129,7 +127,6 @@
       <h1>视频解析助手 <small id="version"></small></h1>
       <button type="button" id="checkUpdate">检查更新</button>
     </header>
-    <p class="tip">左键打开下载菜单，右键复制</p>
     <section id="updates" hidden aria-label="版本更新">
       <div id="availableUpdate" hidden>
         <div class="updateLine">
@@ -163,7 +160,7 @@
 
     <div class="row">
       <input type="checkbox" id="showToast" />
-      <label style="margin:0;font-weight:400" for="showToast">显示复制与下载提示</label>
+      <label for="showToast">显示复制与下载提示</label>
     </div>
 
     <details id="updateSettings">
@@ -180,7 +177,7 @@
     <details>
       <summary>YouTube 本机下载（Windows 可选）</summary>
       <p>仅用于公开视频。运行配套目录里的 setup.cmd，粘贴下方扩展 ID，完成后在此授权。</p>
-      <code id="extensionId" style="user-select:all"></code>
+      <code id="extensionId"></code>
       <p><button id="native" type="button">启用本机下载</button></p>
     </details>
     <div class="saved" id="saved" role="status"></div>

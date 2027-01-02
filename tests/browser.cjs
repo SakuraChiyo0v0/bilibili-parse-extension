@@ -48,7 +48,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     };
     const root = 'https://sample.bilivideo.com/';
     let fail = true, delay = false, invalid = false;
-    let mp4Reply;
+    let mp4Reply, longList = false;
     const mp4Requests = [];
     let rejectDirect = false;
     const youtubeRequests = [];
@@ -78,8 +78,12 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
         }
         const backups = param('cid') === '2';
         return json({dash:{duration:320,
-          video:[{id:80,codecs:'avc1.6432',bandwidth:4500000,...(backups
-            ? {baseUrl:'https://invalid.example/v.m4s',backupUrl:[root+'v.m4s']} : {baseUrl:root+'v.m4s'})}],
+          video:longList ? [120,116,80,64,32,16].flatMap((id,i) =>
+            ['avc1.6432','hvc1.1','av01.0'].map((codecs,j) => ({
+              id, codecs, bandwidth:8000000 / ((i+1)*(j+1)), baseUrl:root+'v.m4s'
+            }))) : [{id:80,codecs:'avc1.6432',bandwidth:4500000,...(backups
+            ? {baseUrl:'https://invalid.example/v.m4s',backupUrl:[root+'v.m4s']} : {baseUrl:root+'v.m4s'})},
+            {id:80,codecs:'av01.0',bandwidth:1200000,baseUrl:root+'v.m4s?av1'}],
           audio:[{id:30280,codecs:'mp4a.40.2',bandwidth:192000,...(backups
             ? {backup_url:[root+'a.m4s']} : {baseUrl:root+'a.m4s'})}]}});
       }
@@ -124,9 +128,16 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     });
     const btn = p.locator('#bili-parse-btn');
     const menu = p.locator('#bili-parse-menu');
-    const pick = menu.locator('select');
+    const refresh = menu.locator('[aria-label="重新解析"]');
     const status = menu.locator('.bpm-status');
-    const save = menu.locator('.bpm-files .bpm-save');
+    const files = menu.locator('.bpm-files .bpm-save');
+    const merge = menu.locator('.bpm-files .bpm-save[data-method="merge"]');
+    const direct = menu.locator('.bpm-files .bpm-save[data-method="direct"]');
+    const tabByText = text => menu.getByText(text,{exact:true});
+    const checkSaving = async row => {
+      assert.ok(await row.evaluate(b=>b.matches('.bpm-current:disabled')));
+      assert.deepEqual(await files.evaluateAll(rows=>rows.map(b=>b.disabled && b.getClientRects().length>0)),[true,true]);
+    };
     const ringShot = async name => {
       await p.waitForTimeout(280);
       const {x,y,width,height} = await btn.boundingBox();
@@ -181,29 +192,33 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await menu.getByText('解析失败').waitFor();
     await shot('retry');
     fail = false;
-    await menu.getByText('重新解析').click();
-    await pick.waitFor();
-    assert.equal(await pick.locator('option').count(),2);
+    await refresh.click();
+    await files.first().waitFor();
+    assert.equal(await files.count(),2);
     await shot('quality');
-    await pick.selectOption('1');
-    assert.ok(await menu.getByText('复制直链',{exact:true}).isVisible());
-    await pick.selectOption('0');
-    assert.ok(await menu.getByText('复制直链',{exact:true}).isHidden());
+    assert.equal(await menu.locator('select').count(),0);
+    assert.match(await merge.getAttribute('title'),/音画合并/);
+    assert.match(await direct.getAttribute('title'),/MP4/);
+    assert.equal(await merge.getAttribute('data-copy'),null);
+    assert.ok(await direct.evaluate(b=>b.hasAttribute('data-copy')));
+    const directKey = await direct.getAttribute('data-source');
+    assert.match(directKey,/\/direct$/);
+    assert.match(await merge.getAttribute('data-source'),/\/merge$/);
     assert.ok(world, 'isolated extension world');
     // Replace just the native dialog with a file handle in this disposable origin.
     await inExtension(`window.showSaveFilePicker = async () =>
       (await navigator.storage.getDirectory()).getFileHandle('test.mp4',{create:true}); true`);
     delay = true;
-    await save.click();
+    await merge.click();
     await menu.getByText('取消',{exact:true}).click();
     await status.getByText('已取消保存').waitFor();
     assert.equal(await btn.getAttribute('data-transfer'),null);
     delay = false;
     invalid = true;
-    await save.click();
+    await merge.click();
     await status.getByText(/下载失败/).waitFor();
     invalid = false;
-    await save.click();
+    await merge.click();
     await status.getByText(/已保存/).waitFor();
     const readSavedFile = () => p.evaluate(async () => {
       const file = await (await (await navigator.storage.getDirectory()).getFileHandle('test.mp4')).getFile();
@@ -217,15 +232,20 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     for (const s of probe.streams) assert.ok(Math.abs(+s.duration - 5) < 0.1);
     execFileSync(ffmpeg,['-v','error','-xerror','-i',file,'-f','null','-']);
     fs.copyFileSync(file, fixture('direct.mp4'));
-    await pick.selectOption('1');
     delay = true;
-    await save.click();
+    await direct.click();
     await menu.getByText('取消',{exact:true}).waitFor();
+    await checkSaving(direct);
+    await tabByText('仅音频').click();
+    assert.ok(await status.isVisible());
+    assert.ok(await menu.locator('.bpm-audio-grid button').isDisabled());
+    await tabByText('完整视频').click();
+    assert.ok(await direct.evaluate(row=>row.nextElementSibling.matches('.bpm-status')));
     await p.keyboard.press('Escape');
     await btn.click();
     await menu.getByText('取消',{exact:true}).waitFor();
-    assert.ok(await pick.isHidden());
-    assert.equal(await pick.inputValue(),'1');
+    await checkSaving(direct);
+    assert.equal(await direct.getAttribute('data-source'),directKey);
     await p.evaluate(()=> {
       history.replaceState({},'', '/zh-Hans/video/BV1234567890/?from=feed');
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -233,15 +253,34 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await status.getByText(/已保存/).waitFor();
     assert.deepEqual(await readSavedFile(),output);
     delay = false;
-    await menu.getByText('更多操作').click();
+    await tabByText('仅视频').click();
+    const videoOptions = menu.locator('.bpm-video-grid button');
+    assert.equal(await videoOptions.count(),1);
+    const videoLabels = await videoOptions.locator('span').allInnerTexts();
+    assert.match(videoLabels[0],/^1080P/);
+    assert.match(videoLabels.at(-1),/^[0-9.]+ MB$/);
     await shot('streams');
+    await menu.locator('[aria-label="显示编码"]').click();
+    assert.equal(await videoOptions.count(),2);
+    for (const row of await videoOptions.all()) assert.match(await row.innerText(),/[0-9.]+ MB/);
+    await shot('streams-codecs');
+    const av1Request = p.waitForRequest(root+'v.m4s?av1');
+    await videoOptions.filter({hasText:'AV1'}).click();
+    await av1Request;
+    await status.getByText(/已保存/).waitFor();
+    assert.deepEqual(Buffer.from(await readSavedFile()),fs.readFileSync(fixture('v.m4s')));
+    await menu.locator('[aria-label="隐藏编码"]').click();
+    assert.equal(await videoOptions.count(),1);
+    await tabByText('完整视频').click();
+    await files.first().waitFor();
     await p.keyboard.press('Escape');
     assert.ok(await btn.evaluate(b => document.activeElement === b));
     await p.setViewportSize({width:320,height:510});
     await btn.click({modifiers:['Shift']});
-    await pick.waitFor();
+    await files.first().waitFor();
     await shot('narrow');
     assert.ok(await menu.evaluate(m=>m.scrollWidth <= m.clientWidth && m.getBoundingClientRect().right <= innerWidth));
+    await menu.locator('[aria-label="更多操作"]').click();
     await p.evaluate(()=>history.pushState({},'', '?p=2'));
     await menu.waitFor({state:'detached'});
     await btn.click();
@@ -250,17 +289,22 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await p.locator('#bili-parse-btn + .video-toolbar-right').count(),1);
     assert.ok(await status.isHidden());
     // Part 2 has only safe backup URLs. Copy and merge the same two tracks.
-    await pick.selectOption('0');
-    assert.match(await menu.locator('.bpm-hint').innerText(),/音画合并/);
-    await save.click();
+    assert.match(await merge.getAttribute('title'),/音画合并/);
+    await merge.click();
     await status.getByText(/已保存/).waitFor();
     assert.deepEqual(await readSavedFile(),output);
     await inExtension('navigator.clipboard.writeText = async value => {globalThis.testCopy = value}; true');
-    await menu.getByText('更多操作').click();
-    await menu.getByTitle('复制视频流直链').click();
+    await tabByText('仅视频').click();
+    await videoOptions.click({button:'right'});
     assert.equal(await inExtension('globalThis.testCopy'),root+'v.m4s');
-    await menu.getByTitle('复制音频流直链').click();
+    await tabByText('仅音频').click();
+    const audioOption = menu.locator('.bpm-audio-grid button');
+    assert.equal(await audioOption.count(),1);
+    await audioOption.click({button:'right'});
     assert.equal(await inExtension('globalThis.testCopy'),root+'a.m4s');
+    await audioOption.click();
+    await status.getByText(/已保存/).waitFor();
+    assert.deepEqual(Buffer.from(await readSavedFile()),fs.readFileSync(fixture('a.m4s')));
     await p.keyboard.press('Escape');
     await btn.click({button:'right'});
     await p.locator('#bili-parse-toast.is-show').waitFor();
@@ -274,19 +318,20 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       ? json({quality:64,durl:[{url:root+'v.m4s',backup_url:['https://invalid.example/x',root+'backup.mp4']}]})
       : json({durl:[]});
     await btn.click();
-    await menu.getByText('重新解析').click();
-    await pick.waitFor();
+    await refresh.click();
+    await files.first().waitFor();
     assert.deepEqual(mp4Requests.splice(0),[['2','127','1'],['2','64','1'],['2','64','0']]);
-    await pick.selectOption('1');
-    await menu.getByText('复制直链',{exact:true}).click();
+    await direct.click({button:'right'});
     assert.equal(await inExtension('globalThis.testCopy'),root+'backup.mp4');
     // Denied MP4 requests leave the merge option usable and must not trigger retries.
     mp4Reply = r => r.fulfill({status:403,headers,json:{}});
-    await menu.getByText('重新解析').click();
+    await refresh.click();
     await menu.getByText(/无法获取 MP4 直链.*HTTP 403/).waitFor();
     assert.deepEqual(mp4Requests.splice(0),[['2','127','1']]);
-    assert.match(await menu.locator('.bpm-files').innerText(),/1080P[\s\S]*音画合并/);
-    assert.ok(await menu.getByText('复制直链',{exact:true}).isHidden());
+    assert.match(await merge.innerText(),/1080P/);
+    assert.match(await merge.getAttribute('title'),/音画合并/);
+    assert.equal(await direct.count(),0);
+    assert.equal(await merge.getAttribute('data-copy'),null);
     await shot('bili-direct-error');
     await p.keyboard.press('Escape');
     await btn.click({button:'right'});
@@ -314,16 +359,17 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     release.resolve();
     await btn.click();
     await menu.getByText(/海边散步/).waitFor();
-    await pick.waitFor();
+    await files.first().waitFor();
     assert.deepEqual(mp4Requests.splice(0),[['2','127','1'],['2','64','1'],['1','127','1']]);
     // Episode lookups use result instead of data and retain ep_id on fallback.
     mp4Reply = (r,json,param) => param('qn') === '127' ? json({durl:[]})
       : r.fulfill({headers,json:{code:0,result:{quality:64,durl:[{url:root+'episode.mp4'}]}}});
     await p.goto('https://www.bilibili.com/bangumi/play/ep42');
     await btn.click();
-    await pick.waitFor();
+    await files.first().waitFor();
     assert.deepEqual(mp4Requests.splice(0),[['42','127','1'],['42','64','1']]);
-    assert.match(await pick.locator('option').last().innerText(),/720P.*MP4/);
+    assert.match(await direct.innerText(),/720P/);
+    assert.match(await direct.getAttribute('title'),/MP4/);
     mp4Reply = null;
     const downloads = () => worker.evaluate(async () => (await chrome.downloads.search({
       state:'complete',orderBy:['-startTime']
@@ -340,8 +386,8 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
         }))}};
     });
     await btn.click({modifiers:['Shift']});
-    await pick.waitFor();
-    assert.equal(await pick.locator('option').count(),2);
+    await files.first().waitFor();
+    assert.equal(await files.count(),2);
     await shot('youtube');
     await p.keyboard.press('Escape');
     await p.evaluate(([videoBytes, audioBytes])=>{
@@ -367,15 +413,15 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       };
       window.showSaveFilePicker = async () => {throw new Error('unexpected empty file')}; true`);
     await btn.click();
-    await pick.waitFor();
+    await files.first().waitFor();
     assert.equal(await btn.getAttribute('aria-expanded'),'true');
-    assert.equal(await save.innerText(),'直链下载');
+    assert.match(await direct.first().getAttribute('title'),/MP4/);
     assert.deepEqual(youtubeRequests,[]);
     await btn.click();
     await menu.waitFor({state:'detached'});
     assert.equal(await btn.getAttribute('aria-expanded'),'false');
     await btn.click();
-    await save.click();
+    await direct.first().click();
     await status.getByText(/62%/).waitFor();
     assert.equal(await menu.locator('progress').getAttribute('value'),'62');
     await shot('youtube-saving');
@@ -392,24 +438,23 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await p.keyboard.press('Escape');
     rejectDirect = true;
     await btn.click();
-    await save.click();
+    await direct.first().click();
     await status.getByText(/403/).waitFor();
     assert.deepEqual(youtubeRequests,['/720']);
-    await pick.selectOption({index:2});
-    assert.equal(await save.innerText(),'音画合并');
-    await save.click();
+    assert.match(await merge.getAttribute('title'),/音画合并/);
+    await merge.click();
     await status.getByText(/网页合并.*已保存|下载失败/).waitFor();
     assert.match(await status.innerText(),/网页合并.*已保存/);
     assert.equal(youtubeRequests.shift(),'/720');
     assert.deepEqual(youtubeRequests.splice(0).sort(),['/a.m4s','/v.m4s']);
     assert.deepEqual(fs.readFileSync((await downloads())[0]),Buffer.from(output));
-    assert.match(await pick.locator('option:checked').innerText(),/1080p.*合并/);
-    assert.ok(await menu.getByText('复制直链',{exact:true}).isHidden());
+    assert.match(await merge.innerText(),/1080p/i);
+    assert.equal(await merge.getAttribute('data-copy'),null);
     await shot('youtube-merged');
     await p.keyboard.press('Escape');
     await p.evaluate(()=>{window.ytInitialPlayerResponse.streamingData.formats=[];});
     await btn.click();
-    await save.click();
+    await merge.click();
     await status.getByText(/网页合并.*已保存/).waitFor();
     assert.deepEqual(youtubeRequests.splice(0).sort(),['/a.m4s','/v.m4s']);
     assert.deepEqual(await inExtension('testFetches'),Array(6).fill('include'));
@@ -417,7 +462,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     const beforeFailure = await downloads();
     await inExtension('globalThis.hold = true');
     await btn.click();
-    await save.click();
+    await merge.click();
     await menu.getByText('取消',{exact:true}).click();
     await status.getByText('已取消保存').waitFor();
     await inExtension('globalThis.hold = false');
@@ -486,10 +531,9 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     }});
     await worker.evaluate(()=>{delete self.nativePayload});
     await btn.click();
-    await save.click();
+    await direct.first().click();
     await status.getByText(/403/).waitFor();
-    await pick.selectOption('1');
-    await save.click();
+    await merge.click();
     await status.getByText(/未收到完整/).waitFor();
     assert.equal(await worker.evaluate(()=>self.nativePayload),undefined);
     assert.deepEqual(await downloads(),beforeFailure);
@@ -539,7 +583,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await p.setViewportSize({width:960,height:680});
     await btn.click();
     await segmentSave.waitFor();
-    await save.click();
+    await direct.first().click();
     await status.getByText(/403.*合并下载/).waitFor();
     assert.equal(await p.evaluate(()=>document.querySelector('video').currentSrc),originalSrc);
     assert.deepEqual(await downloads(),beforeFailure);
@@ -658,8 +702,9 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
       return chrome.tabs.sendMessage(tab.id,{type:'openVideoMenu'});
     });
-    await save.waitFor();
-    assert.equal(await pick.count(),0);
+    await direct.first().waitFor();
+    assert.equal(await menu.locator('select').count(),0);
+    assert.equal(await direct.count(),1);
     await shot('douyin');
     await p.keyboard.press('Escape');
     assert.equal(await btn.count(),0);
@@ -673,7 +718,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await btn.evaluate(b=>getComputedStyle(b).position),'relative');
     await p.locator('[data-e2e="detail-video-info"]').screenshot({path:fixture('douyin-inline.png')});
     await btn.click();
-    await save.waitFor();
+    await direct.first().waitFor();
     assert.ok(await status.isHidden());
     await worker.evaluate(()=>{
       const {download, search} = chrome.downloads;
@@ -681,7 +726,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
       chrome.downloads.search = async ({id}) => id === 42 ? [{state:self.finished?'complete':'in_progress',bytesReceived:7,totalBytes:10}] : [];
       globalThis.restoreDownloads = () => Object.assign(chrome.downloads,{download,search});
     });
-    await save.click();
+    await direct.first().click();
     await status.getByText(/浏览器下载 70%/).waitFor();
     await worker.evaluate(()=>{self.finished=true});
     await status.getByText(/网页直下 · 已保存/).waitFor();
@@ -708,14 +753,14 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await btn.count(),1);
     assert.equal(await btn.evaluate(b=>getComputedStyle(b).position),'relative');
     await btn.click();
-    await save.waitFor();
+    await direct.first().waitFor();
     await menu.getByText('推荐流样片').waitFor();
     await shot('douyin-feed');
     // Observe the actual object URL handed to Chrome. An untyped Blob can
     // be saved as .txt even when the requested name ends in .mp4.
     await inExtension(`const createUrl = URL.createObjectURL.bind(URL);
       URL.createObjectURL = blob => { globalThis.savedType = blob.type; return createUrl(blob); }; true`);
-    await save.click();
+    await direct.first().click();
     await status.getByText(/已保存|下载失败/).waitFor();
     assert.match(await status.innerText(),/已保存/);
     assert.equal(await inExtension('globalThis.savedType'),'video/mp4');
@@ -739,7 +784,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await menu.getByText('正在获取画质…').waitFor();
     await p.evaluate(()=>showModalSources('denied','modal.mp4'));
     await menu.getByText('精选弹层').waitFor();
-    await save.click();
+    await direct.first().click();
     await status.getByText(/已保存|下载失败/).waitFor();
     assert.match(await status.innerText(),/已保存/);
     assert.deepEqual(douyinRequests.slice(-2),[['/denied','bytes=0-'],['/modal.mp4','bytes=0-']]);
@@ -747,8 +792,8 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     const beforeBadMedia = await downloads();
     for (const path of ['truncated','invalid','denied']) {
       await p.evaluate(path=>showModalSources(path),path);
-      await menu.getByText('重新解析').click();
-      await save.click();
+      await refresh.click();
+      await direct.first().click();
       await status.getByText(/下载失败/).waitFor();
       assert.deepEqual(await downloads(),beforeBadMedia);
     }
@@ -793,6 +838,7 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     await popup.locator('#saved').filter({hasText:'已保存'}).waitFor();
     await popup.locator('body').screenshot({path:fixture('popup.png')});
     await popup.close();
+    longList = true;
     await p.goto('https://www.bilibili.com/video/BV1234567890');
     await btn.getByText('下载',{exact:true}).waitFor();
     await inExtension('navigator.clipboard.writeText = async value => {globalThis.testCopy = value}; true');
@@ -801,13 +847,26 @@ makeSample('sine=frequency=440:sample_rate=44100', ['-vn','-c:a','aac'], 'a.m4s'
     assert.equal(await inExtension('globalThis.testCopy'),'https://www.bilibili.com/video/BV1234567890');
     assert.equal(await menu.count(),0);
     await btn.locator('svg').first().click({modifiers:['Shift']});
-    await pick.waitFor();
+    await files.first().waitFor();
     assert.ok(await status.isHidden());
+    assert.equal(await files.count(),6);
+    await p.waitForFunction(()=>getComputedStyle(document.querySelector('#bili-parse-toast')).opacity === '0');
+    await shot('bili-list');
+    await tabByText('仅视频').click();
+    await menu.locator('[aria-label="显示编码"]').click();
+    assert.equal(await videoOptions.count(),18);
+    await videoOptions.last().scrollIntoViewIfNeeded();
+    assert.ok(await menu.evaluate(m => {
+      const body = m.querySelector('.bpm-body');
+      return body.scrollTop > 0 && m.scrollTop === 0 && m.scrollWidth <= m.clientWidth &&
+        m.querySelector('.bpm-footer').getBoundingClientRect().bottom <= m.getBoundingClientRect().bottom;
+    }));
+    await shot('bili-list-end');
     // Chrome leaves the old page UI behind when the extension is reloaded.
     const stopped = worker.waitForEvent('close',{timeout:5000});
     await worker.evaluate(()=>{setTimeout(()=>chrome.runtime.reload(),100)});
     await stopped;
-    await menu.getByText('重新解析').click();
+    await refresh.click();
     await p.locator('#bili-parse-toast.is-show').filter({hasText:'请刷新视频页'}).waitFor();
     await btn.click();
     assert.equal(await menu.count(),0);

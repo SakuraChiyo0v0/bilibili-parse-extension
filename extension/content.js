@@ -57,7 +57,7 @@
   function codecKey(codecs) {
     if (!codecs) return '';
     const head = codecs.split('.')[0].toLowerCase();
-    return head.startsWith('hev') ? 'hev' : head.startsWith('avc') ? 'avc' : head.startsWith('av01') ? 'av01' : head;
+    return head.startsWith('hev') || head === 'hvc1' ? 'hev' : head.startsWith('avc') ? 'avc' : head.startsWith('av01') ? 'av01' : head;
   }
 
   function codecLabel(codecs) {
@@ -461,27 +461,8 @@
     return c;
   }
 
-  function rowGroup(label, chips) {
-    return el('div', { class: 'bpm-row' }, [
-      el('span', { class: 'bpm-row-label', text: label }),
-      el('span', { class: 'bpm-row-chips' }, chips)
-    ]);
-  }
-
-  // 紧凑体积：>=100MB 取整，避免小按钮文字过长
-  function compactSize(bytes) {
-    if (!bytes || bytes <= 0) return '';
-    const mb = bytes / 1048576;
-    if (mb >= 1024) return (mb / 1024).toFixed(1) + 'G';
-    return (mb >= 100 ? Math.round(mb) : mb.toFixed(1)) + 'M';
-  }
-
   // 编码排序：H.264 兼容性最好排最前，其次 HEVC、AV1
   const CODEC_ORDER = { avc: 0, hev: 1, av01: 2 };
-
-  function section(title) {
-    return el('div', { class: 'bpm-section', text: title });
-  }
 
   function positionMenu(menu, anchor) {
     if (!menu?.isConnected) return;
@@ -572,7 +553,7 @@
     const status = document.querySelector('#' + MENU_ID + ' .bpm-status');
     if (!status) return;
     const job = activeSave || (lastSave?.key === lastKey && lastSave);
-    status.parentElement.toggleAttribute('data-busy', !!activeSave);
+    const menu = status.closest('#' + MENU_ID);
     status.hidden = !job;
     status.classList.toggle('bpm-error', !!job?.error);
     status.replaceChildren();
@@ -586,15 +567,21 @@
         status.append(bar);
       }
     }
-    const select = status.parentNode.querySelector('.bpm-quality');
-    if (select && activeSave?.key === lastKey && activeSave?.option) {
-      const option = [...select.options].find(o => o.dataset.source === activeSave.option);
-      if (option && !option.selected) {
-        option.selected = true;
-        select.dispatchEvent(new Event('change'));
-      }
+    let current;
+    for (const row of menu.querySelectorAll('.bpm-media')) {
+      const match = job?.option === row.dataset.source;
+      row.classList.toggle('bpm-current', match);
+      if (match && !row.closest('[hidden]')) current = row;
     }
-    for (const btn of status.parentNode.querySelectorAll('.bpm-save, .bpm-quality')) btn.disabled = !!activeSave;
+    const body = menu.querySelector('.bpm-body');
+    if (current && current.nextElementSibling !== status) current.after(status);
+    if (job?.option && !current && !activeSave) status.hidden = true;
+    if (!current && status.parentElement !== body) body.prepend(status);
+    if (activeSave && !status.hidden) {
+      const overflow = status.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      if (overflow > 0) body.scrollTop += overflow;
+    }
+    for (const btn of menu.querySelectorAll('.bpm-save')) btn.disabled = !!activeSave;
   }
 
   async function fetchStream(stream, signal) {
@@ -758,7 +745,7 @@
     }
   }
 
-  async function saveStream(info, stream, ext) {
+  async function saveStream(info, stream, ext, option) {
     if (activeSave || currentKey() !== lastKey) return;
     clearTimeout(ringTimer);
     clearTimeout(flashTimer);
@@ -767,7 +754,7 @@
       btn.classList.remove('is-done');
       setIcon(btn, ICON_LINK);
     }
-    const job = activeSave = { key: lastKey, token: crypto.randomUUID(), info, text: '准备下载…' };
+    const job = activeSave = { key: lastKey, token: crypto.randomUUID(), info, option, text: '准备下载…' };
     showSave();
     try {
       if (stream.local) {
@@ -778,7 +765,6 @@
       } else if (stream.segments) {
         await saveSegments(job, info);
       } else {
-        job.option = fileKey(stream);
         const title = site === 'douyin' ? info.title.split(/\s+#/)[0].trim() || info.title
           : [info.title, info.part].filter(Boolean).join(' ');
         const file = site !== 'bili' ? { title, label: stream.name, ext }
@@ -810,75 +796,139 @@
     }
   }
 
-  function downloadButton(info, stream, ext) {
-    const label = '下载 ' + stream.name + (stream.codec ? ' ' + stream.codec : '');
-    const button = chip('下载', label, () => saveStream(info, stream, ext));
+  const icons = {
+    download: 'M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4',
+    link: 'M9 15l6-6M7 12l-2 2a4 4 0 0 0 6 6l3-3M17 12l2-2a4 4 0 0 0-6-6l-3 3',
+    refresh: 'M20 10a8 8 0 0 0-14-3L4 10m0-6v6h6M4 14a8 8 0 0 0 14 3l2-3m0 6v-6h-6',
+    more: 'M4 12h.1M12 12h.1M20 12h.1',
+    arrow: 'M6 9l6 6 6-6',
+    close: 'M5 5l14 14M5 19 19 5'
+  };
+
+  function icon(name) {
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', icons[name]);
+    path.setAttribute('stroke-width', name === 'more' ? 4 : 1.7);
+    svg.append(path);
+    return svg;
+  }
+
+  function iconAction(name, label, action) {
+    const button = chip('', label, action);
     button.setAttribute('aria-label', label);
-    button.classList.add('bpm-save');
+    button.append(icon(name));
     return button;
   }
 
-  function fileKey(stream) {
-    return [stream.quality, stream.codecKey, stream.audio ? 'merge' : 'direct'].join('/');
+  function mediaRow(info, stream, kind, label) {
+    const full = kind === 'full';
+    const method = stream.audio ? '音画合并为 MP4' : full ? 'MP4' : stream.codec;
+    const methodKey = stream.audio ? 'merge' : 'direct';
+    const track = kind === 'video' ? info.videos.indexOf(stream) : info.audios.indexOf(stream);
+    const source = [kind, stream.quality, stream.codecKey, full ? methodKey : track].join('/');
+    const title = ['下载 ' + stream.name, method, !stream.audio && '右键复制直链'].filter(Boolean).join(' · ');
+    const row = chip('', title, () => saveStream(info, stream, full ? 'mp4' : stream.ext || 'm4s', source));
+    row.classList.add('bpm-save', 'bpm-media');
+    row.dataset.source = source;
+    row.dataset.method = methodKey;
+    row.append(el('span', { class: 'bpm-name', text: label }));
+    if (site === 'youtube' && full) row.append(el('span', { class: 'bpm-method', text: stream.audio ? '音画合并' : '直链下载' }));
+    const size = formatSize(stream.size).replace(/\.0+ |(\.\d)0 /, '$1 ');
+    row.append(el('span', { class: 'bpm-size', text: size }), icon('download'));
+    if (!stream.audio) {
+      row.dataset.copy = '';
+      row.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        if (e.isTrusted && canInteract()) copyText(stream.url, full ? 'MP4 直链' : stream.name);
+      });
+    }
+    return row;
   }
 
-  function filePicker(info, files) {
-    const select = el('select', { class: 'bpm-quality', 'aria-label': '完整视频画质' });
-    files.forEach((file, index) => {
-      const size = file.size ? (file.audio ? '约 ' : '') + formatSize(file.size) : '';
-      const label = [file.name, file.audio ? file.codec + ' 合并' : 'MP4', size].filter(Boolean).join(' · ');
-      select.append(el('option', { value: index, 'data-source': fileKey(file), text: label }));
-    });
-    const selected = () => files[select.selectedIndex] || files[0];
-    const single = files.length === 1;
-    const only = single && el('strong', { text: site === 'douyin' ? '当前视频' : files[0].name + ' · MP4' });
-    const save = chip('下载视频', '保存完整 MP4', () => saveStream(info, selected(), 'mp4'));
-    save.classList.add('bpm-save');
-    const copy = chip('复制直链', '复制完整 MP4 地址', () => {
-      if (!selected().audio) copyText(selected().url, 'MP4 直链');
-    });
-    const hint = el('span');
-    if (activeSave?.key === lastKey || lastSave?.key === lastKey) {
-      const previous = (activeSave || lastSave).option;
-      const index = files.findIndex(f => fileKey(f) === previous);
-      if (index >= 0) select.selectedIndex = index;
+  function mediaTabs(menu, info, complete) {
+    const tabs = el('div', { class: 'bpm-tabs', role: 'group', 'aria-label': '下载类型' });
+    const body = el('div', { class: 'bpm-body' });
+    const video = el('div', { class: 'bpm-video-grid' });
+    const audio = el('div', { class: 'bpm-audio-grid' });
+    const panels = [
+      ['完整视频', complete, 'full'],
+      ['仅视频', video, 'video'],
+      ['仅音频', audio, 'audio']
+    ];
+    const status = el('div', { class: 'bpm-status', role: 'status', hidden: '' });
+    const job = activeSave || lastSave;
+    const previous = job?.key === lastKey ? job.option : null;
+    const groups = new Map();
+    for (const v of info.videos) {
+      if (!groups.has(v.quality)) groups.set(v.quality, []);
+      groups.get(v.quality).push(v);
     }
-    const update = () => {
-      if (site === 'youtube') save.textContent = selected().audio ? '音画合并' : '直链下载';
-      copy.hidden = !!selected().audio;
-      const method = selected().audio ? '音画合并为 MP4' : site === 'douyin' ? 'MP4 · 含音频' : '含音频';
-      hint.textContent = [method, single && selected().size ? formatSize(selected().size) : ''].filter(Boolean).join(' · ');
-    };
-    select.addEventListener('change', () => {
-      update();
-      if (!activeSave && lastSave?.key === lastKey) {
-        lastSave = null;
-        showSave();
-      }
+    const codec = chip('编码', '', () => {
+      body.prepend(status);
+      renderVideo(codec.getAttribute('aria-expanded') !== 'true');
+      showSave();
     });
-    update();
-    if (single) return el('div', { class: 'bpm-files bpm-pick' }, [
-      el('div', { class: 'bpm-option' }, [only, el('div', { class: 'bpm-hint' }, [hint, copy])]), save
-    ]);
-    return el('div', { class: 'bpm-files' }, [
-      el('div', { class: 'bpm-pick' }, [select, save]),
-      el('div', { class: 'bpm-hint' }, [hint, copy])
-    ]);
+    codec.append(icon('arrow'));
+    codec.classList.add('bpm-codec');
+    function renderVideo(expanded) {
+      codec.setAttribute('aria-expanded', String(expanded));
+      codec.setAttribute('aria-label', expanded ? '隐藏编码' : '显示编码');
+      video.replaceChildren();
+      for (const [, list] of [...groups].sort(([a], [b]) => b - a)) {
+        list.sort((a, b) => (CODEC_ORDER[a.codecKey] ?? 9) - (CODEC_ORDER[b.codecKey] ?? 9) || b.bandwidth - a.bandwidth);
+        if (expanded) video.append(el('strong', { text: list[0].name }));
+        for (const v of expanded ? list : [pickVideo(list)]) {
+          video.append(mediaRow(info, v, 'video', expanded && v.codec ? v.codec : v.name));
+        }
+      }
+    }
+    renderVideo(false);
+    if (previous?.startsWith('video/') && ![...video.children].some(b => b.dataset.source === previous)) renderVideo(true);
+    for (const a of [...info.audios].sort((a, b) => b.bandwidth - a.bandwidth)) {
+      audio.append(mediaRow(info, a, 'audio', a.ext ? a.name + ' · ' + a.codec : a.name));
+    }
+    function select(panel) {
+      for (const [, target] of panels) {
+        target.hidden = target !== panel;
+        target.button.setAttribute('aria-pressed', String(!target.hidden));
+      }
+      codec.hidden = panel !== video;
+      body.scrollTop = 0;
+      showSave();
+    }
+    for (const [name, panel] of panels) {
+      panel.button = chip(name, '', () => select(panel));
+      panel.button.disabled = !panel.childElementCount;
+      tabs.append(panel.button);
+      body.append(panel);
+    }
+    tabs.append(codec);
+    body.prepend(status);
+    menu.append(tabs, body);
+    const initial = panels.find(([, , key]) => previous?.startsWith(key + '/')) ||
+      panels.find(([, target]) => target.childElementCount) || panels[0];
+    select(initial[1]);
   }
 
   async function openMenu(anchor) {
     closeMenu();
+    // A previous toolbar copy confirmation can overlap the new list.
+    const previousToast = document.getElementById(TOAST_ID);
+    if (!previousToast?.classList.contains('is-error')) previousToast?.classList.remove('is-show');
     menuOpen = true;
     anchor?.classList.add('is-open');
     anchor?.setAttribute('aria-expanded', 'true');
     const menu = el('div', { id: MENU_ID, 'data-site': site, role: 'dialog', 'aria-label': '视频下载', tabindex: '-1' });
-    const refresh = chip('重新解析', '更新画质和下载地址', () => {
+    const refresh = iconAction('refresh', '重新解析', () => {
       cache = {};
       lastSave = null;
       openMenu(anchor);
     });
-    const close = chip('×', '收起菜单，不影响下载', () => closeMenu(true));
-    close.setAttribute('aria-label', '关闭下载菜单');
+    const close = iconAction('close', '关闭下载菜单', () => closeMenu(true));
+    close.title = '收起菜单，不影响下载';
     close.classList.add('bpm-close');
     menu.addEventListener('contextmenu', (e) => e.preventDefault());
     menu.addEventListener('keydown', e => {
@@ -904,92 +954,69 @@
         .filter(n => n !== '').map((n, i) => i ? String(n).padStart(2, '0') : n).join(':') : '';
       const sub = [info.owner, info.part, duration].filter(Boolean).join(' · ');
       const title = info.title || '当前视频';
+      const cover = /^https:\/\//.test(info.pic) && el('img', {
+        class: 'bpm-cover', alt: '', referrerpolicy: 'no-referrer', src: info.pic
+      });
+      if (cover) cover.addEventListener('error', () => cover.remove(), { once: true });
       menu.append(el('div', { class: 'bpm-head' }, [
-        el('div', { class: 'bpm-caption' }, [
+        cover, el('div', { class: 'bpm-caption' }, [
           el('div', { class: 'bpm-title', text: title, title }),
           sub ? el('div', { class: 'bpm-sub', text: sub }) : null
         ]), close
       ]));
       const files = Media.completeFiles(info, settings.preferCodec);
-      const localStream = info.allowLocal && info.localEnabled ? { local: true } : null;
-      const segments = info.canBuffer && location.pathname === '/watch' ? {segments:true} : null;
+      const complete = el('div', { class: 'bpm-complete' });
+      const details = el('div', { class: 'bpm-extra', id: 'bpm-extra-actions', hidden: '' });
+      const segments = info.canBuffer && location.pathname === '/watch';
       if (segments) {
-        const button = chip('合并下载', '将播放器的原始音视频分段合并为 MP4', () => saveStream(info, segments, 'mp4'));
+        const button = chip('合并下载', '将播放器的原始音视频分段合并为 MP4', () => saveStream(info, { segments: true }, 'mp4'));
         button.classList.add('bpm-save');
-        menu.append(el('div', { class: 'bpm-pick bpm-segments' }, [
+        complete.append(el('div', { class: 'bpm-pick bpm-segments' }, [
           el('div', {}, [
             el('strong', { text: '当前播放画质' }),
             el('div', { class: 'bpm-sub', text: '沿用网页登录状态，会重新加载视频' })
           ]), button
         ]));
       }
-      if (files.length) menu.append(filePicker(info, files));
-      if (info.notice && (info.mp4Error || (!files.length && !segments))) menu.append(el('div', { class: 'bpm-empty', text: info.notice }));
-      menu.append(el('div', { class: 'bpm-status', role: 'status', hidden: '' }));
-      const details = el('div', { class: 'bpm-streams', id: 'bpm-extra-actions', hidden: '' });
-      if (localStream) {
+      if (files.length) complete.append(el('div', { class: 'bpm-files' },
+        files.map(f => mediaRow(info, f, 'full', site === 'douyin' && files.length === 1 ? '当前视频' : f.name))));
+      if (info.notice && (info.mp4Error || (!files.length && !segments))) {
+        complete.append(el('div', { class: 'bpm-empty', text: info.notice }));
+      }
+      if (info.allowLocal && info.localEnabled) {
         const local = chip('本机下载', '由本机 yt-dlp 和 FFmpeg 保存到下载目录',
-          () => saveStream(info, localStream));
+          () => saveStream(info, { local: true }));
         local.classList.add('bpm-save');
-        if (files.length || segments) details.appendChild(rowGroup('不使用网页登录', [local]));
-        else menu.append(el('div', { class: 'bpm-files bpm-pick' }, [
+        const extra = files.length || segments;
+        (extra ? details : complete).append(el('div', { class: extra ? 'bpm-pick' : 'bpm-files bpm-pick' }, [
           el('div', {}, [
             el('strong', { text: 'Windows 本机组件' }),
             el('div', { class: 'bpm-sub', text: '仅支持公开视频，不使用网页登录' })
           ]), local
         ]));
+      } else if (info.allowLocal && !files.length && !segments) {
+        complete.append(el('div', { class: 'bpm-empty', text: '可在扩展设置中启用 Windows 本机下载。' }));
       }
-      if (info.allowLocal && !info.localEnabled && !files.length && !segments) {
-        menu.appendChild(el('div', { class: 'bpm-empty', text: '可在扩展设置中启用 Windows 本机下载。' }));
-      }
-      const links = [];
-      if (info.pageUrl) links.push(chip('标题 + 链接', '', () => copyText(title + '\n' + info.pageUrl, '标题 + 链接')));
-      if (info.pic) links.push(chip('封面链接', '', () => copyText(info.pic, '封面图片链接')));
-      if (links.length) details.appendChild(rowGroup('复制', links));
-      if (info.videos.length) details.appendChild(section('视频流 · 无声'));
-      if (info.videos.length) {
-        // 按清晰度分组，每档一行，编码做成行内小按钮
-        const groups = new Map();
-        for (const v of info.videos) {
-          if (!groups.has(v.quality)) groups.set(v.quality, []);
-          groups.get(v.quality).push(v);
-        }
-        const qualities = [...groups.keys()].sort((a, b) => b - a);
-        for (const q of qualities) {
-          const list = groups.get(q).sort(
-            (a, b) => (CODEC_ORDER[a.codecKey] ?? 9) - (CODEC_ORDER[b.codecKey] ?? 9) || b.bandwidth - a.bandwidth
-          );
-          const chips = list.map(v => el('span', { class: 'bpm-pair' }, [
-            chip((v.codec + ' ' + compactSize(v.size)).trim(), '复制视频流直链', () => copyText(v.url, v.name)),
-            downloadButton(info, v, v.ext || 'm4s')
-          ]));
-          details.appendChild(rowGroup(list[0].name, chips));
-        }
-      }
-      if (info.audios.length) {
-        details.appendChild(section('纯音频'));
-        const sorted = [...info.audios].sort((a, b) => b.bandwidth - a.bandwidth);
-        for (const a of sorted) {
-          details.appendChild(rowGroup(a.name + (a.ext ? ' · ' + a.codec : ''), [
-            chip(compactSize(a.size) || '复制', '复制音频流直链', () => copyText(a.url, a.name)),
-            downloadButton(info, a, a.ext || 'm4s')
-          ]));
-        }
-      }
+      mediaTabs(menu, info, complete);
+      if (info.pageUrl) details.append(chip('标题 + 链接', '', () => copyText(title + '\n' + info.pageUrl, '标题 + 链接')));
+      if (info.pic) details.append(chip('封面链接', '', () => copyText(info.pic, '封面图片链接')));
       const footer = el('div', { class: 'bpm-footer' });
-      if (info.pageUrl) footer.append(chip('复制链接', '复制视频页面链接', () => copyText(info.pageUrl, '页面链接')));
+      if (info.pageUrl) {
+        const copy = chip('复制链接', '复制视频页面链接', () => copyText(info.pageUrl, '页面链接'));
+        copy.prepend(icon('link'));
+        footer.append(copy);
+      }
       footer.append(refresh);
       if (details.childElementCount) {
-        const more = chip('更多操作', '复制其他内容或选择其他下载方式', () => {
+        const more = iconAction('more', '更多操作', () => {
           details.hidden = !details.hidden;
           more.setAttribute('aria-expanded', String(!details.hidden));
-          more.textContent = details.hidden ? '更多操作' : '收起';
         });
         more.setAttribute('aria-expanded', 'false');
         more.setAttribute('aria-controls', details.id);
         footer.append(more);
       }
-      menu.append(footer, details);
+      menu.append(details, footer);
       showSave();
       positionMenu(menu, anchor);
     } catch (err) {
