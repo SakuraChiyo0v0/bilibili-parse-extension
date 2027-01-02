@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "视频解析助手",
   "short_name": "视频解析",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "在哔哩哔哩、YouTube 和抖音视频页复制链接、查看可用音视频流或下载文件。",
   "permissions": ["storage", "clipboardWrite", "downloads", "scripting", "alarms"],
   "optional_permissions": ["nativeMessaging"],
